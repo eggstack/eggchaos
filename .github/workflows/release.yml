@@ -52,7 +52,7 @@ jobs:
           # No authenticated Git operation follows checkout in any
           # job, so do not persist the token in the local git config.
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable (master 2026-11-15)
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable (master 2026-11-15)
         with:
           toolchain: 1.89.0
           components: rustfmt, clippy
@@ -124,7 +124,7 @@ jobs:
           # No authenticated Git operation follows checkout in any
           # job, so do not persist the token in the local git config.
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable (master 2026-11-15)
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable (master 2026-11-15)
         with:
           toolchain: 1.89.0
           targets: ${{ matrix.target }}
