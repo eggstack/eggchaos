@@ -19,6 +19,19 @@ use tokio::{
 
 const ROUND: Duration = Duration::from_secs(20);
 
+/// Install the ring-backed provider as the process default for TLS tests.
+///
+/// rustls 0.23.48 deprecates this provider because it has no post-quantum
+/// support. The workspace still selects `ring` as its TLS backend
+/// (`rustls = { version = "0.23", features = ["ring"] }`), so these tests keep
+/// exercising that stack; moving to a post-quantum-capable provider is a
+/// separate decision, not part of a dependency refresh.
+#[allow(deprecated)]
+fn install_tls_provider() {
+    let provider = rustls::crypto::ring::default_provider();
+    let _ = provider.install_default();
+}
+
 fn fault(id: &str, kind: FaultKind) -> FaultSpec {
     FaultSpec {
         id: eggchaos_core::FaultId::new(id).unwrap(),
@@ -129,7 +142,7 @@ async fn h1_keepalive_survives_live_policy_update() {
 
 #[tokio::test]
 async fn https_valid_added_ca_is_trusted() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    install_tls_provider();
     let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let server_config = rustls::ServerConfig::builder()
         .with_no_client_auth()
@@ -175,7 +188,7 @@ async fn https_valid_added_ca_is_trusted() {
 
 #[tokio::test]
 async fn https_invalid_certificate_is_rejected() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    install_tls_provider();
     let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let server_config = rustls::ServerConfig::builder()
         .with_no_client_auth()
@@ -223,7 +236,7 @@ async fn h2_concurrent_streams_share_one_chaos_connection() {
     use bytes::Bytes;
     use eggfetch_core::HttpVersionPolicy;
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    install_tls_provider();
     let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let mut server_config = rustls::ServerConfig::builder()
         .with_no_client_auth()
