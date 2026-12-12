@@ -35,14 +35,18 @@ Three properties shape every design decision:
 
 ## Release status
 
-Published `v0.2.1` is the current release: annotated tag `v0.2.1`
-(`27e7af53f78abdc08489bb2681e4b31f93af6b25` peeling to candidate
-`b0bc9b1c3aeac6855ea4b82ea71a78f141197828`) with all eight Rust workspace
-crates at `0.2.1` on crates.io and five qualified CLI binaries plus SHA-256
-sidecars on the [GitHub Release](https://github.com/eggstack/eggchaos/releases/tag/v0.2.1).
-Published `v0.2.0` and `v0.1.0` are preserved as immutable history. The native
-`/v1` contract, config schema v1, RNG v1, and provenance schema v1 are unchanged
-by the release.
+Published `v0.2.2` is the current release: annotated tag `v0.2.2`
+(`452d5901c73672afc1ab7e6183da5009907e0914` peeling to candidate
+`0a57084798fc4545b079fb84d43790efe73f89ca`) with all eight Rust workspace
+crates at `0.2.2` on crates.io and five qualified CLI binaries plus SHA-256
+sidecars on the [GitHub Release](https://github.com/eggstack/eggchaos/releases/tag/v0.2.2).
+Published `v0.2.1`, `v0.2.0`, and `v0.1.0` are preserved as immutable history.
+The release keeps the native `/v1` route set, the configuration schema at
+version 1, RNG v1, and provenance schema v1; it adds the optional
+`[admin].allowed_hosts` key, adds the `invalid_host`, `invalid_origin`, and
+`unsupported_media_type` error codes, and tightens the admin and Toxiproxy
+compatibility listeners (see
+[`docs/release-notes-v0.2.2.md`](../docs/release-notes-v0.2.2.md)).
 
 The authority layers below matter when reading the deep dives, because several
 milestones remain the named authority for a specific concern even after later
@@ -62,7 +66,8 @@ work supersedes them:
   for that DAG — it closed without hosted CI on its exact implementation SHA,
   which is exactly why M057 exists.
 - **M061 is closed** as the M060 closure-evidence/plan-status consistency corrective, on exact candidate `9791375` with hosted run `37366364200` green 15/15. It changed planning/evidence guards only and reconciled the M060 hosted-CI lineage plus 24 divergent plan headers; production and release surfaces stayed frozen.
-- **M062 closed** the `v0.2.1` patch release on exact candidate `b0bc9b1` (ordinary CI `43516207980`, 15/15; pre-tag dispatch `43517314319`, 7/7; tag release `43520281822`, 7/7). It published the eight Rust crates, attached the five tag-run binaries and checksums, verified a clean-cache CLI install, and reconciled current release documentation. M000–M062 and M066–M068 are closed; M063 and M065 are active, and M064 is blocked by unavailable GitHub Free-plan security features (see `plans/registry.md`).
+- **M062 closed** the `v0.2.1` patch release on exact candidate `b0bc9b1` (ordinary CI `43516207980`, 15/15; pre-tag dispatch `43517314319`, 7/7; tag release `43520281822`, 7/7). It published the eight Rust crates, attached the five tag-run binaries and checksums, verified a clean-cache CLI install, and reconciled current release documentation.
+- **M069 closed** the current `v0.2.2` patch release on exact candidate `0a5708` (ordinary CI, pre-tag dispatch, and tag release all green). It bumped first-party metadata to `0.2.2`, published the eight Rust crates, attached the five tag-run binaries and checksums, verified a clean-cache CLI install, and updated current release documentation. The release also ships the control-plane hardening merged as `97d18cf` (PR #75), whose own milestones M063 and M065 stay active. M000–M062 and M066–M069 are closed; M063 and M065 are active, and M064 is blocked by unavailable GitHub Free-plan security features (see `plans/registry.md`).
 - **M060 closed** the post-release documentation/status and drift-guard cleanup
   corrective (candidate `e897cc4`). It changed no Rust source, manifest,
   lockfile, OpenAPI, generated contract, or package version; it added
@@ -332,13 +337,12 @@ python3 scripts/check_version_coherence.py --check  # M055 version coherence (ch
 **Active (in flight):**
 - `M063` (active; plan `063-control-plane-exposure-and-authentication-hardening.md`)
 - `M065` (active; plan `065-residual-runtime-and-qualification-tooling-hardening.md`)
-- `M069` (active; plan `069-v0-2-2-patch-release.md`)
 
 **Blocked (waiting on a predecessor closure):**
 - M064
 
-**Highest closed milestone:** `M068` (see registry for closure evidence).
+**Highest closed milestone:** `M069` (see registry for closure evidence).
 
-**Execution order:** `M063`, `M065`, `M069`
+**Execution order:** `M063`, `M065`
 
 <!-- END eggchaos:planning-state -->

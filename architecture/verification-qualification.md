@@ -4,12 +4,12 @@ Part of [Eggchaos architecture overview](overview.md) (item 9). Evidence-first
 review handoff for how eggchaos proves correctness at HEAD. Authority layers
 are:
 
-- **Current published release authority:** M062 candidate `b0bc9b1`
-  (annotated `v0.2.1`, ordinary CI run `43516207980` 15/15, pre-tag release
-  dispatch `43517314319` 7/7, tag release run `43520281822` 7/7, eight
-  crates.io publishes, GitHub Release with five binaries and SHA-256
-  sidecars, clean-cache CLI install). Full evidence is in
-  `plans/closure/M062-v0-2-1-patch-release-closure.md`.
+- **Current published release authority:** M069 candidate `0a5708`
+  (annotated `v0.2.2`, ordinary CI, pre-tag release dispatch, and tag
+  release run all green, eight crates.io publishes, GitHub Release with five
+  binaries and SHA-256 sidecars, clean-cache CLI install), with M062
+  candidate `b0bc9b1` as the historical `v0.2.1` authority. Full evidence is
+  in `plans/closure/M069-v0-2-2-patch-release-closure.md`.
 - **Published release authority:** M058 `b6a277d` (annotated `v0.2.0`,
   tag CI `15/15` + tag release `7/7`, eight crates.io publishes,
   GitHub Release `eggchaos v0.2.0`).

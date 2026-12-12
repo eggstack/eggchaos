@@ -6,13 +6,13 @@ TCP faults shape userspace byte streams. UDP faults apply to whole datagrams. Eg
 
 ## Install
 
-The current release is v0.2.1. Install with Rust 1.89 or newer:
+The current release is v0.2.2. Install with Rust 1.89 or newer:
 
 ```sh
-cargo install eggchaos-cli --version 0.2.1 --locked
+cargo install eggchaos-cli --version 0.2.2 --locked
 ```
 
-Prebuilt CLI binaries are available from the [v0.2.1 GitHub release](https://github.com/eggstack/eggchaos/releases/tag/v0.2.1). To run from a source checkout:
+Prebuilt CLI binaries are available from the [v0.2.2 GitHub release](https://github.com/eggstack/eggchaos/releases/tag/v0.2.2). To run from a source checkout:
 
 ```sh
 cargo run -p eggchaos-cli -- serve --config eggchaos.toml
