@@ -234,9 +234,9 @@ dependencies = [
 
 [[package]]
 name = "eggress-relay"
-version = "1.0.12"
+version = "1.0.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb9bbfe311ba1bacd7033fa69a7caa524e0c0d807296cb577c39abee09ef6ea0"
+checksum = "de3a8eae06d131b7d4f7b9a857db24144064ef3b958ff851a3ac8253855e7511"
 dependencies = [
  "tokio",
 ]
