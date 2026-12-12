@@ -8,7 +8,7 @@ This directory holds the project's architecture decisions, milestone plans, stat
 | --- | --- |
 | `roadmap.md` | Architecture, invariants, non-goals, and future directions. |
 | `registry.md` | Sole hand-maintained source of milestone status and dependencies. |
-| `000-*.md`–`065-*.md` | Scoped milestone plans. M000–M062 are closed; M063 and M065 are active, while M064 is blocked by GitHub plan limitations. Retain closed plans as historical handoffs. |
+| `000-*.md`–`068-*.md` | Scoped milestone plans. M000–M062 are closed; M063 and M065 are active, M066–M068 are closed, while M064 is blocked by GitHub plan limitations. Retain closed plans as historical handoffs. |
 | `adrs/` | Durable architecture decisions. |
 | `reference/` | Parity and verification contracts, not status. |
 | `closure/` | Exact-candidate milestone closure evidence. |
@@ -31,7 +31,7 @@ This directory holds the project's architecture decisions, milestone plans, stat
 **Blocked (waiting on a predecessor closure):**
 - M064
 
-**Highest closed milestone:** `M062` (see registry for closure evidence).
+**Highest closed milestone:** `M068` (see registry for closure evidence).
 
 **Execution order:** `M063`, `M065`
 

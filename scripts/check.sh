@@ -56,6 +56,8 @@ sh scripts/tests/test_version_coherence.sh
 sh scripts/tests/test_lint_inheritance.sh
 sh scripts/tests/test_lock_coherence.sh
 sh scripts/tests/test_action_pins.sh
+sh scripts/tests/test_ci_required_checks.sh
+sh scripts/tests/test_datagram_budget.sh
 sh scripts/tests/test_release_state_docs.sh
 sh scripts/tests/test_release_tag_version.sh
 cargo fmt --all -- --check
