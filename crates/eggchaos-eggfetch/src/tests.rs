@@ -20,6 +20,19 @@ use tokio::{
 
 use super::*;
 
+/// Install the ring-backed provider as the process default for TLS tests.
+///
+/// rustls 0.23.48 deprecates this provider because it has no post-quantum
+/// support. The workspace still selects `ring` as its TLS backend
+/// (`rustls = { version = "0.23", features = ["ring"] }`), so these tests keep
+/// exercising that stack; moving to a post-quantum-capable provider is a
+/// separate decision, not part of a dependency refresh.
+#[allow(deprecated)]
+fn install_tls_provider() {
+    let provider = rustls::crypto::ring::default_provider();
+    let _ = provider.install_default();
+}
+
 fn fault(id: &str, kind: FaultKind) -> FaultSpec {
     FaultSpec {
         id: FaultId::new(id).unwrap(),
@@ -718,7 +731,7 @@ async fn eggfetch_owns_tls_and_http2_over_the_physical_chaos_stream() {
     const CLIENT_PHASE: Duration = Duration::from_secs(120);
     const SERVER_JOIN: Duration = Duration::from_secs(60);
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    install_tls_provider();
     let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let server_config = rustls::ServerConfig::builder()
         .with_no_client_auth()
