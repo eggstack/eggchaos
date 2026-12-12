@@ -5,9 +5,22 @@ name: CI
 permissions:
   contents: read
 
+# M067: push is scoped to the default branch. An unqualified push
+# produced a second full run for every pull-request branch, doubling
+# hosted runner demand for no qualifying value: pull_request is the
+# trigger whose contexts feed the ruleset. pull_request stays
+# unqualified so forked and Dependabot branches are still validated.
 on:
   push:
+    branches: [main]
   pull_request:
+
+# M067: a superseded run on the same ref is cancelled promptly instead
+# of occupying a runner until its job timeout. The newest run for a ref
+# is always the qualifying one.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -146,6 +159,14 @@ jobs:
       # independent check. Python stdlib only, well under one second
       # on normal hardware.
       - run: python3 scripts/check_action_pins.py --check
+      # M067: hosted required-status-check contract. Records the
+      # `main-protection` ruleset contexts in
+      # `.github/required-checks.json` and proves ci.yml still produces
+      # every one, scopes `push` to `main`, and cancels superseded runs
+      # on the same ref. Runs here (not in `check` itself) so removing
+      # the local check still trips this independent check. Python
+      # stdlib only, well under one second.
+      - run: python3 scripts/check_ci_required_checks.py --check
       # M060: release-state / current-doc drift guard. Derives the
       # published-release / pre-publication-hardening milestone
       # closure from `plans/registry.md` and asserts that a small

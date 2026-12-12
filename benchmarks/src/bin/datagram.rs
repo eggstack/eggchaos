@@ -49,12 +49,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|x| x.parse::<usize>().ok())
         .filter(|x| *x > 0)
         .unwrap_or(3);
+    // M068: the M048 Tier B budget gate needs many datagrams per round and
+    // several rounds to stabilize the p95 estimate, and it only decides the
+    // six budget cases. A comma-separated selector lets that gate spend its
+    // time budget on samples instead of the unrelated fault catalogue.
+    let selected_cases: Option<HashSet<String>> = std::env::var("EGGCHAOS_DATAGRAM_BENCH_CASES")
+        .ok()
+        .map(|list| {
+            list.split(',')
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty())
+                .collect::<HashSet<String>>()
+        })
+        .filter(|cases| !cases.is_empty());
     let selected_case = std::env::var("EGGCHAOS_DATAGRAM_BENCH_CASE").ok();
     let selected = |name: &str| {
         // Use exact-name matching so e.g. `scale_warm_1` does not also match
         // `scale_warm_16`. The earlier `starts_with` clause mis-matched
         // because every longer `scale_warm_<N>` shares the
         // `scale_warm_<digit>` prefix.
+        if let Some(cases) = selected_cases.as_ref() {
+            return cases.contains(name);
+        }
         selected_case
             .as_deref()
             .is_none_or(|selected| selected == name)
@@ -153,6 +169,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "platform": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
             "rounds": rounds,
+            "selected_cases": selected_cases.as_ref().map(|cases| {
+                let mut names: Vec<&str> = cases.iter().map(String::as_str).collect();
+                names.sort_unstable();
+                names
+            }),
             "payload_bytes": PAYLOAD_BYTES,
             "window_size": WINDOW_SIZE,
             "samples": output,

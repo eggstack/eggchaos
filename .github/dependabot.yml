@@ -15,6 +15,43 @@ updates:
           - "eggress-relay"
           - "eggfetch-core"
           - "eggserve-*"
+      # M067: every other crate the root [workspace.dependencies] table
+      # declares is inherited by workspace members that the three sibling
+      # workspaces reach by path, so a root bump re-resolves each sibling
+      # lockfile and the M059 coherence guard compares all four
+      # resolutions. Grouping the set keeps the weekly fan-out to one
+      # reviewable PR instead of one PR per crate. Grouping cannot
+      # *complete* a cross-workspace bump: Dependabot updates one
+      # directory per pull request, so a grouped root bump still needs
+      # the sibling lockfiles refreshed before
+      # `check_lock_coherence.py --check` passes (see
+      # `architecture/tooling-distribution.md` section 2, dependency-bump
+      # landing path).
+      workspace-inherited:
+        patterns:
+          - "arc-swap"
+          - "bytes"
+          - "clap"
+          - "h2"
+          - "http"
+          - "proptest"
+          - "rcgen"
+          - "rustls"
+          - "serde"
+          - "serde_json"
+          - "sha2"
+          - "socket2"
+          - "thiserror"
+          - "tokio"
+          - "tokio-rustls"
+          - "tokio-util"
+          - "toml"
+          - "tracing"
+        # Majors stay individual and explicitly planned, never a drive-by
+        # inside the routine group.
+        update-types:
+          - "minor"
+          - "patch"
     open-pull-requests-limit: 5
   - package-ecosystem: "cargo"
     directory: "/bindings/python-native"

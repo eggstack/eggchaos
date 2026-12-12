@@ -29,6 +29,35 @@ fn limits() -> DatagramQueueLimits {
     }
 }
 
+/// M066: bind `count` client sockets and keep the whole wave alive.
+///
+/// The association registry is keyed by client `SocketAddr`. A test loop that
+/// binds a fresh `:0` socket, sends, and drops it before the next iteration
+/// can be handed the *same* ephemeral port: UDP has no `TIME_WAIT`, so the
+/// freed port is immediately reusable. The runtime then correctly serves both
+/// logical clients from one association, so an `associations().len()`
+/// assertion under-counts even though every client received its echo. Live
+/// sockets cannot share a local port, so holding the wave open makes every
+/// client address distinct by construction and keeps the count assertion
+/// exact.
+async fn live_client_wave(count: usize) -> Vec<(UdpSocket, SocketAddr)> {
+    let mut clients = Vec::with_capacity(count);
+    for _ in 0..count {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        clients.push((socket, addr));
+    }
+    let mut distinct: Vec<SocketAddr> = clients.iter().map(|(_, addr)| *addr).collect();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(
+        distinct.len(),
+        count,
+        "live client sockets must own distinct source addresses"
+    );
+    clients
+}
+
 // M059: 64 KiB echo buffer matches the max datagram path under test.
 #[allow(clippy::large_stack_arrays)]
 async fn echo_target() -> (SocketAddr, CancellationToken) {
@@ -590,9 +619,11 @@ async fn simultaneous_new_clients_respect_global_and_proxy_caps() {
     let view = runtime.create_proxy(spec).await.unwrap();
     let listen = view.bound_addr.unwrap();
     let mut tasks = tokio::task::JoinSet::new();
-    for _ in 0..8 {
+    // M066: bind the whole wave before any task starts so the eight client
+    // addresses are distinct by construction and the capacity assertion below
+    // measures admission, not ephemeral-port allocation luck.
+    for (client, _) in live_client_wave(8).await {
         tasks.spawn(async move {
-            let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
             client.send_to(b"hello", listen).await.unwrap();
             let mut buf = [0u8; 32];
             let _ = timeout(Duration::from_secs(3), client.recv_from(&mut buf)).await;
@@ -622,8 +653,13 @@ async fn simultaneous_new_clients_respect_global_and_proxy_caps() {
     for association in runtime.associations().await {
         assert!(runtime.kill_association(association.id).await);
     }
-    for _ in 0..4 {
-        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    // M066: hold all four replacement clients open for the wave. Binding,
+    // sending, and dropping one client per iteration lets the OS recycle a
+    // source port; the registry is keyed by client address, so the recycled
+    // client is served by the previous association and the count reads 3 even
+    // though every client received its echo.
+    let clients = live_client_wave(4).await;
+    for (client, _) in &clients {
         client.send_to(b"again", listen).await.unwrap();
         let mut buf = [0u8; 32];
         let (size, _) = timeout(Duration::from_secs(2), client.recv_from(&mut buf))
@@ -632,8 +668,68 @@ async fn simultaneous_new_clients_respect_global_and_proxy_caps() {
             .unwrap();
         assert_eq!(&buf[..size], b"again");
     }
-    assert_eq!(runtime.associations().await.len(), 4);
+    assert_eq!(runtime.associations().await.len(), clients.len());
     runtime.delete_proxy("caps").await.unwrap();
+    stop_target.cancel();
+}
+
+/// M066 characterization: a client that reuses a just-released source port is
+/// the *same* address to the registry, so it is served by the live association
+/// instead of creating a second one. This is the documented keying behaviour
+/// that made a count assertion over a bind/send/drop loop non-deterministic:
+/// four echoes can legitimately correspond to three associations.
+#[tokio::test]
+async fn recycled_client_source_port_shares_one_association() {
+    let (target, stop_target) = echo_target().await;
+    let runtime = DatagramRuntime::new(DatagramRuntimeLimits::default()).unwrap();
+    let mut spec =
+        DatagramProxySpec::new("recycle", "127.0.0.1:0".parse().unwrap(), target, limits())
+            .unwrap();
+    spec.max_associations = 4;
+    let view = runtime.create_proxy(spec).await.unwrap();
+    let listen = view.bound_addr.unwrap();
+
+    let first = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let client_addr = first.local_addr().unwrap();
+    first.send_to(b"one", listen).await.unwrap();
+    let mut buf = [0u8; 32];
+    let (size, _) = timeout(Duration::from_secs(2), first.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buf[..size], b"one");
+    drop(first);
+
+    // UDP has no TIME_WAIT: the released source address rebinds immediately.
+    // Some hosts refuse the rebind outright; the address-collapse semantics are
+    // already covered by the racing-setup tests, so skip rather than fail.
+    let second = match UdpSocket::bind(client_addr).await {
+        Ok(socket) => socket,
+        Err(error) => {
+            eprintln!("skipping recycled-source-port assertion: {error}");
+            runtime.delete_proxy("recycle").await.unwrap();
+            stop_target.cancel();
+            return;
+        }
+    };
+    second.send_to(b"two", listen).await.unwrap();
+    let (size, _) = timeout(Duration::from_secs(2), second.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buf[..size], b"two");
+
+    // Two logical clients, two echoes, one association: the keying rule the
+    // corrected capacity tests must not accidentally depend on.
+    let associations = runtime.associations().await;
+    assert_eq!(associations.len(), 1);
+    assert_eq!(associations[0].client, client_addr);
+    assert_eq!(associations[0].ingress_datagrams, 2);
+    // `egress_datagrams` counts writes in both directions: the two upstream
+    // forwards plus the two downstream replies.
+    assert_eq!(associations[0].egress_datagrams, 4);
+    runtime.delete_proxy("recycle").await.unwrap();
+    assert!(runtime.associations().await.is_empty());
     stop_target.cancel();
 }
 
@@ -675,8 +771,10 @@ async fn delete_during_setup_storm_leaves_no_leaked_capacity() {
     spec.max_associations = 8;
     let view = runtime.create_proxy(spec).await.unwrap();
     let listen = view.bound_addr.unwrap();
-    for _ in 0..8 {
-        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    // M066: one live socket per client keeps all eight source addresses
+    // distinct, so the count measures leaked capacity rather than port reuse.
+    let clients = live_client_wave(8).await;
+    for (client, _) in &clients {
         client.send_to(b"clean", listen).await.unwrap();
         let mut buf = [0u8; 32];
         let (size, _) = timeout(Duration::from_secs(2), client.recv_from(&mut buf))
@@ -685,7 +783,7 @@ async fn delete_during_setup_storm_leaves_no_leaked_capacity() {
             .unwrap();
         assert_eq!(&buf[..size], b"clean");
     }
-    assert_eq!(runtime.associations().await.len(), 8);
+    assert_eq!(runtime.associations().await.len(), clients.len());
     runtime.shutdown().await;
     assert!(runtime.associations().await.is_empty());
     stop_target.cancel();

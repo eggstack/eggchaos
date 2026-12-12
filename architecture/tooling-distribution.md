@@ -53,9 +53,10 @@ than re-implementing their steps.
 
 | Script | What it runs | When to run it |
 | --- | --- | --- |
-| `scripts/check.sh` | Eight cheap stdlib/shell guards, then the Rust gate. Guards in order: `test_bench_provenance.sh` (M048 Tier A) + `test_planning_state.sh` (M053) + `test_version_coherence.sh` (M055) + `test_lint_inheritance.sh` (M059) + `test_lock_coherence.sh` (M059) + `test_action_pins.sh` (M059) + `test_release_state_docs.sh` (M060) + `test_release_tag_version.sh` (M055/M056 structural). Then `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --all-features -- -D warnings`; `cargo test --workspace --all-features`; `cargo doc --workspace --all-features --no-deps`. Note: `audit`/`deny` live in CI and `release-smoke.sh`; release-benchmark Tier B stays CI-only. The four guards introduced after M055 (lint-inheritance, lock-coherence, action-pins, release-state-docs) are each also wired independently into the `language-clients` CI job, so deleting the local wiring still trips CI. | Every local change before push; fastest full local gate. |
+| `scripts/check.sh` | Ten cheap stdlib/shell guards, then the Rust gate. Guards in order: `test_bench_provenance.sh` (M048 Tier A) + `test_planning_state.sh` (M053) + `test_version_coherence.sh` (M055) + `test_lint_inheritance.sh` (M059) + `test_lock_coherence.sh` (M059) + `test_action_pins.sh` (M059) + `test_ci_required_checks.sh` (M067) + `test_datagram_budget.sh` (M068) + `test_release_state_docs.sh` (M060) + `test_release_tag_version.sh` (M055/M056 structural). Then `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --all-features -- -D warnings`; `cargo test --workspace --all-features`; `cargo doc --workspace --all-features --no-deps`. Note: `audit`/`deny` live in CI and `release-smoke.sh`; release-benchmark Tier B stays CI-only. The M059/M060 guards (lint-inheritance, lock-coherence, action-pins, release-state-docs) and the M067 required-check guard are each also wired independently into the `language-clients` CI job, so deleting the local wiring still trips CI. The M068 budget-analyzer test stays local because its CI counterpart is Tier B. | Every local change before push; fastest full local gate. |
 | `scripts/benchmark.sh` | M047 wrapper: collects shared provenance via `scripts/bench_provenance.py` (clean/dirty policy, `--exclude` for artifact outputs), exports `EGGCHAOS_BENCH_PROVENANCE_JSON` for `benchmarks/src/main.rs` (identical object in stdout case JSON and stderr probe JSON), warns on dirty exploratory runs, and refuses dirty trees before execution under `EGGCHAOS_BENCH_REQUIRE_CLEAN=1` / `--require-clean`. Artifact mode via `EGGCHAOS_STREAM_BENCH_OUTPUT` / `EGGCHAOS_STREAM_PROBE_OUTPUT`. | No-fault throughput/latency vs bare `eggress-relay` (see `benchmarks/`, `qualification/performance/`). Do not invent budgets before measurement (`plans/roadmap.md` §12). Canonical retained evidence requires a clean tree. |
-| `scripts/benchmark_datagram.sh` | Runs the direct UDP echo / benchmark-local bare fixed-target relay / fixed-target benchmark in release mode (`--bin datagram`), annotates the JSON report with `cpu_model`/`rustc`/`candidate_sha` (= `provenance.head_sha`, base HEAD) plus the shared `provenance` object from `scripts/bench_provenance.py` (or writes to `${EGGCHAOS_DATAGRAM_BENCH_OUTPUT:-}` temp file), then checks the measured no-fault ratios. Same dirty-warning / `EGGCHAOS_BENCH_REQUIRE_CLEAN=1` guard as the stream wrapper. | Datagram performance qualification; the retained M023 budget is ≥45% of same-session direct datagrams/s and ≤2.5× direct p95 latency, plus the M024 topology-matched budget (empty/bare ≥0.7× sequential throughput, ≤1.6× sequential p95, ≥0.7× windowed throughput). Also runs in the release `qualify` lane. |
+| `scripts/benchmark_datagram.sh` | Runs the direct UDP echo / benchmark-local bare fixed-target relay / fixed-target benchmark in release mode (`--bin datagram`), annotates the JSON report with `cpu_model`/`rustc`/`candidate_sha` (= `provenance.head_sha`, base HEAD) plus the shared `provenance` object from `scripts/bench_provenance.py` (or writes to `${EGGCHAOS_DATAGRAM_BENCH_OUTPUT:-}` temp file), then delegates the budget decision to `scripts/datagram_budget.py` (median of paired per-round ratios, explicit violations, `inconclusive` for an undecidable sample set; thresholds unchanged). Same dirty-warning / `EGGCHAOS_BENCH_REQUIRE_CLEAN=1` guard as the stream wrapper. | Datagram performance qualification; the retained M023 budget is ≥45% of same-session direct datagrams/s and ≤2.5× direct p95 latency, plus the M024 topology-matched budget (empty/bare ≥0.7× sequential throughput, ≤1.6× sequential p95, ≥0.7× windowed throughput). Also runs in the release `qualify` lane. |
+| `scripts/datagram_budget.py` | M068 budget authority (stdlib-only): computes `matched_empty_over_bare_throughput`, `matched_empty_over_bare_p95`, `matched_windowed_empty_over_bare`, `empty_plan_throughput_ratio`, and `p95_latency_ratio` as the median of paired per-round ratios; requires at least three complete rounds and every required case in every round; reports each violation with its ratio, value, threshold, and direction. Exit codes: 0 pass or not evaluated (explicit case selection), 1 budget violation, 3 inconclusive measurement. `--fixture` pins every class. | Datagram budget decisions; called by `scripts/benchmark_datagram.sh`. |
 | `scripts/bench_provenance.py` | M047 single Git-state authority (stdlib-only): repo root via `git rev-parse --show-toplevel`, base HEAD, staged/tracked/untracked classification minus generated/output exclusions (`target/`, `__pycache__`/`*.pyc`, `qualification/performance/*.json`, `--exclude` paths), stable SHA-256 dirty-source fingerprint, machine-readable `{"provenance": {...}}` envelope; `--require-clean` exits 2 on dirty trees. Never mutates Git state; emits no absolute paths or secrets. | Consumed by both benchmark wrappers; `scripts/tests/test_bench_provenance.sh` pins the clean/dirty matrix in disposable repos. |
 | `scripts/qualify_eggfetch.sh` | `cargo test -p eggchaos-eggfetch --all-features`; `cargo test -p eggchaos-server --all-features`. | After any `eggchaos-eggfetch` / server / `eggfetch-core` profile change; part of the release qualify lane. |
 | `scripts/qualify_fuzz.sh` | Runs 9 targets — `plan_json`, `datagram_plan_json`, `datagram_transitions`, `native_config`, `native_control_json`, `fault_evidence_json`, `policy_transitions`, `toxiproxy_attributes`, `scenario_v2` — with `cargo fuzz --sanitizer none`, each for `${EGGCHAOS_FUZZ_RUNS:-10000}` runs; prints per-target `{"fuzz":"pass",...}` plus `{"fuzz":"pass","targets":9}`. | Bounded parser/state-machine soak before release. Release workflow pins 10,000 runs per target. |
@@ -70,6 +71,7 @@ than re-implementing their steps.
 | `scripts/check_lint_inheritance.py` | M059 structural guard: every ordinary workspace member must opt into the root lint policy with `[lints] workspace = true` (Cargo workspace lints are opt-in per package). Enumerates members from the root `[workspace] members` table, so a future member omitting the stanza fails. Stdlib-only; `--check` / `--fixture`. | Manifest changes. In `scripts/check.sh` + `language-clients` CI; pinned by `scripts/tests/test_lint_inheritance.sh`. |
 | `scripts/check_lock_coherence.py` | M059 structural guard over the four committed lockfiles (root, python-native, benchmarks, fuzz), enforcing two independent invariants. **First-party convergence:** the Eggstack runtime crates M059 synchronizes must resolve to one version everywhere. **Workspace-inherited convergence:** a crate declared in the root `[workspace.dependencies]` is inherited by every member through `foo.workspace = true`, and the sibling workspaces reach those members by path, so a root bump silently re-resolves each sibling lockfile — if a sibling then resolves a different version, the bump reached only one manifest. That is the Dependabot single-manifest failure mode which previously surfaced only indirectly, as the datagram benchmark rewriting a stale lockfile mid-run and dropping bench provenance to `authoritative:false`. The inherited check is scoped per sibling: a sibling that declares a crate directly owns that resolution and is exempt, which is what keeps the check free of false positives on legitimate independent resolution (fuzz pins its own `toml`, benchmarks its own `tokio`); requiring whole-lockfile identity would be wrong across workspaces with different roles. First-party crates are excluded from the inherited sweep so one root cause yields one failure. Stdlib-only; `--check` / `--fixture`. | Dependency changes. In `scripts/check.sh` + `language-clients` CI; pinned by `scripts/tests/test_lock_coherence.sh`. |
 | `scripts/check_action_pins.py` | M059 supply-chain guard: every external `uses:` in owned workflows must reference a full 40-character commit SHA (never a branch, moving major tag, or short SHA), every workflow file must declare an explicit top-level `permissions:` block, and every checkout step must disable credential persistence. Stdlib-only; `--check` / `--fixture`. | Workflow changes. In `scripts/check.sh` + `language-clients` CI; pinned by `scripts/tests/test_action_pins.sh`. |
+| `scripts/check_ci_required_checks.py` | M067 hosted required-status-check contract (stdlib-only, no network). Reads `.github/required-checks.json` (the in-tree projection of `main-protection` ruleset `27505299`: sixteen contexts, strict policy) and derives each context from the producing job's `strategy.matrix` in declaration order; fails closed on a renamed job, a changed matrix value, an unqualified or non-`main` `push` trigger beside `pull_request`, a missing/incorrect concurrency block, or a contract that stops recording the strict policy. `--check` / `--fixture`. | CI workflow, ruleset-contract, or Dependabot changes. In `scripts/check.sh` + `language-clients` CI; pinned by `scripts/tests/test_ci_required_checks.sh`. |
 | `scripts/check_release_state_docs.py` | M060 release-state / current-documentation drift guard. Derives whether the published release milestone is `closed` from the registry table, then checks a small named set of live documents for concrete claims contradicting that derivation. Deliberately narrow per M060 WP5: explicit positive/negative fixtures so a stale phrase fails and historical context does not; scans only the named current-state documents, never historical plans, ADRs, closures, or retained evidence. Creates no second status authority. Stdlib-only, no network, no Git mutation. Prints `{"release_state_docs":"pass",...}`. | Doc/release-state edits. In `scripts/check.sh` + `language-clients` CI; pinned by `scripts/tests/test_release_state_docs.sh` (fixture + six deliberate-drift negative tests + wiring). |
 | `scripts/qualify_rust_api.sh` | M059 WP6 Rust public-API regression gate via `cargo-semver-checks` 0.50.0, run on a current stable toolchain (never the pinned 1.89 MSRV). Two baselines: (1) the activation snapshot `0f8a8eb` must show **zero** public-API drift; (2) the qualified M057 candidate `818e567` runs as a diagnostic census where the only permitted delta is exactly four decided pre-release extensions — `ValidationError::{DurationTooLong, TooManyFaults, GenerationOverflow}` and `CompiledScenarioV2.total_duration_ns`. A fifth finding, or any M059-own delta, fails closed. Requires full Git history (semver baselines are git revisions) and `persist-credentials: false`. | Sole command of the `api-gate` CI job. See §2. |
 | `scripts/check_release_tag_version.sh` | M055 release-only guard: always runs manifest coherence, then on tag-triggered runs (`GITHUB_REF_TYPE=tag`) strips the leading `v` and requires the tag version to equal the workspace version; mismatch fails before expensive qualification/artifact builds. Non-tag (dispatch) runs skip only the tag comparison. No tag creation or publication. | Sole authority of the M056 `release-contract` prerequisite job in `release.yml`; `scripts/tests/test_release_tag_version.sh` pins match/mismatch/dispatch behavior plus the workflow gate contract (one `release-contract:` job, root-of-DAG, both downstream `needs:` declared, no second invocation, negative tests for every bypass mode). |
@@ -83,6 +85,8 @@ than re-implementing their steps.
 | `scripts/tests/test_lint_inheritance.sh` | M059 regression: fixture + real-tree `--check` + wiring assertion for the workspace lint-inheritance guard. | Lint-inheritance guard changes; cheap, dual-wired. |
 | `scripts/tests/test_lock_coherence.sh` | M059 regression: fixture (first-party drift, inherited drift across every sibling, no false positives for directly-declared or absent crates) + a realistic inherited-drift negative test derived from the real manifests + real-tree `--check` + wiring assertion for the lockfile-coherence guard. | Lock-coherence guard changes; cheap, dual-wired. |
 | `scripts/tests/test_action_pins.sh` | M059 regression: fixture + real-tree `--check` + wiring assertion for the immutable-action / least-privilege guard. | Workflow supply-chain changes; cheap, dual-wired. |
+| `scripts/tests/test_ci_required_checks.sh` | M067 regression: fixture + real-tree `--check` + ruleset-id/strict-policy assertions + negative drift cases (renamed producing job, unqualified push, removed concurrency, dropped strict policy) + dual-wiring assertion. | Required-check contract changes; cheap, dual-wired. |
+| `scripts/tests/test_datagram_budget.sh` | M068 regression: fixture + single-budget-authority check (the wrapper delegates) + shortened-workload check + end-to-end exit-code contract (0 pass, 1 violation naming the ratio, 3 inconclusive) + wiring assertion. | Budget analyzer changes; cheap, wired into `scripts/check.sh`. |
 | `scripts/tests/test_release_state_docs.sh` | M060 regression: fixture + real-tree `--check` + six named deliberate-drift negative tests + wiring assertion, proving the guard still detects each drift class while keeping the live tree clean. | Release-state doc guard changes; cheap, dual-wired. |
 | `scripts/tests/test_cleanup_traps.sh` | Regression for the qualification cleanup pattern: static trap-shape checks on both server-spawning qualification scripts plus pass/fail fixtures proving exit preservation, child reaping, and temp cleanup. | Binding-qualification hygiene; runs in the `language-clients` CI job. |
 | `scripts/tests/test_fetch_toxiproxy_post_v2_12_contract.sh` | M041 regression freezing the fetcher stdout contract: pattern checks (qualifier uses `--path-only`; fetcher emits `requested_toolchain`/`oracle_path`, documents `default (no flag)`, defaults to `mode="--path-only"`), `--help` (exit 0, usage on stderr) and `--bogus` (exit 2) arg parsing, plus end-to-end default/`--path-only`/`--json` single-line/executable/JSON-field/stderr-clean checks when a cached oracle exists (otherwise `partial:pattern-and-args-only`). | Fetcher-contract hygiene; runs in the `language-clients` CI job. |
@@ -263,6 +267,62 @@ readback is `python3 scripts/check_repository_security_state.py --repo
 eggstack/eggchaos`; run it with an authenticated `gh` session after the
 CodeQL workflow is present on GitHub. It is intentionally not wired into PR CI
 with a privileged token.
+
+### Required status checks and dependency-bump landing path (M067)
+
+- The `main-protection` ruleset (`27505299`,
+  `strict_required_status_checks_policy: true`) requires sixteen
+  contexts: `check (ubuntu-latest)`, `check (macos-latest)`,
+  `check (windows-latest)`, `performance-provenance`, `api-gate`,
+  `python-native (ubuntu-latest, 3.12)`,
+  `python-native (macos-latest, 3.12)`, the eight
+  `language-clients (<os>, <python>, <node>)` combinations, and
+  `review` (`dependency-review.yml`). The in-tree record is
+  `.github/required-checks.json`.
+  `python3 scripts/check_ci_required_checks.py --check` derives every
+  context from the producing job's `strategy.matrix` in declaration
+  order and fails closed if a job is renamed, a matrix value changes the
+  rendered name, `push` loses its `main` scope, or the concurrency
+  block is removed. The live ruleset stays owner-side configuration
+  (M064); the guard records the ruleset id and checks the in-tree
+  contract rather than inferring a pass from settings a hosted job
+  cannot read.
+- `ci.yml` triggers on `push` to `main` only plus unqualified
+  `pull_request`. An unqualified `push` produced a second full run for
+  every branch; that run feeds no required context and doubles hosted
+  runner demand. On 2026-12-11 three branches x two runs x several macOS
+  legs exhausted the Free-plan pool, and queued jobs were cancelled by
+  `timeout-minutes` (GitHub counts queue time), leaving required
+  contexts unsatisfied with no pending work. Concurrency group
+  `ci-<workflow>-<ref>` with `cancel-in-progress: true` cancels a
+  superseded run promptly; the newest run for a ref is always the
+  qualifying one.
+- A cancelled required context is never a pass. A required job reported
+  as `cancelled` with `runner_name: ""` and no steps never started:
+  re-run the job (or push a new head) before merging. Leave the merge
+  gate closed while any required context is unsatisfied.
+- Dependency-bump landing path. Dependabot updates one directory per
+  pull request, while `scripts/check_lock_coherence.py` compares the
+  root lockfile with `benchmarks/`, `fuzz/`, and
+  `bindings/python-native/`. A workspace-inherited crate therefore
+  cannot land from a root-only PR: for example, a root-only `http` bump
+  reports drift against all three siblings. Apply the bump to every
+  lockfile that resolves the crate in one change (the 2026-12-11
+  consolidation, `#101`):
+
+  ```sh
+  cargo update -p <crate> --precise <version>
+  cargo update --manifest-path benchmarks/Cargo.toml -p <crate> --precise <version>
+  cargo update --manifest-path fuzz/Cargo.toml -p <crate> --precise <version>
+  cargo update --manifest-path bindings/python-native/Cargo.toml -p <crate> --precise <version>
+  python3 scripts/check_lock_coherence.py --check
+  ```
+
+  Omit a sibling that does not resolve the crate. The root Cargo group
+  `workspace-inherited` bundles the minor/patch updates so the weekly
+  fan-out is one PR instead of one per crate, but grouping alone does
+  not refresh the sibling lockfiles and does not satisfy the guard by
+  itself.
 
 ## 3. Release qualification (`.github/workflows/release.yml`)
 

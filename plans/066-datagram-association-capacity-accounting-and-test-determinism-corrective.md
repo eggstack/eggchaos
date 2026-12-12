@@ -1,6 +1,6 @@
 # M066 — Datagram Association Capacity Accounting and Test-Determinism Corrective
 
-Status: ready
+Status: active
 Depends on: M062 closed; 2026-12-11 hosted CI observation on `2835a44`
 Role: diagnostic-first corrective for one observed non-deterministic datagram
 association-capacity assertion and for the hosted-CI evidence that exposed it
@@ -290,6 +290,73 @@ The closure record under `plans/closure/` must include:
 - the diff summary proving no dependency, lockfile, protocol, or
   performance-budget change;
 - the registry reconciliation and the generated projections.
+
+## Implementation record (2026-12-12, local)
+
+Status remains `active`: the hosted failure was not reproduced under any
+local profile and exact-head hosted CI has not run, so this is not a closure
+record.
+
+### Root cause
+
+The observed `associations().await.len() == 3` with four clients that all
+received their echo is a test-shape artifact, not a capacity-accounting
+defect:
+
+1. A reply cannot precede publication. `publish_association` inserts the
+   `Active` slot before it returns, and `supervisor.rs:115` forwards the
+   first ingress datagram only after `resolve_association` returns.
+   `associations()` omits only `Starting` slots. Every client that
+   received an echo therefore had an `Active` entry.
+2. Nothing removes an `Active` entry inside the assertion window: no kill,
+   no delete, no drain, and the 60 s idle timeout cannot elapse (the reaper
+   ticks every 10 ms).
+3. Four replies with three entries therefore means two clients shared one
+   registry key. The registry is keyed by client `SocketAddr`
+   (`registry.rs:57`).
+4. The pre-fix refill bound `127.0.0.1:0`, sent, and dropped the socket once
+   per iteration. UDP has no `TIME_WAIT`, so the next bind can be handed the
+   same ephemeral port. Measured on the registration host: one immediate
+   same-port rebind in 20,000 consecutive UDP binds. A per-run probability
+   around 1.5e-4 matches a single hosted red in thousands of runs and the
+   61/61 clean isolated baseline.
+
+The `Starting`-slot visibility gap was examined and excluded by (1): a slot
+that has forwarded ingress is already published, and no removal path runs
+before the assertion.
+
+### Change
+
+- `live_client_wave(count)` binds the whole wave first and asserts the
+  addresses are distinct; live sockets cannot share a local port.
+- `simultaneous_new_clients_respect_global_and_proxy_caps` uses it for the
+  eight-client admission wave and for the four-client refill.
+- `delete_during_setup_storm_leaves_no_leaked_capacity` uses it for the
+  eight-client refill.
+- `recycled_client_source_port_shares_one_association` deterministically
+  rebinds a just-released source address and proves two sequential clients
+  are served by one association (two echoes, one entry, two ingress
+  datagrams) -- the mechanism that made the old refill count assertion
+  invalid.
+
+The audit of the other association-count assertions in the module found no
+additional ephemeral-wave pattern: they use long-lived client sockets, one
+shared client, or direct registry state.
+
+The capacity assertions are unchanged and exact: admission cannot exceed
+either ceiling, and the refill still requires one live association per
+distinct client address. No wire format, fault semantic, default limit, RNG
+behavior, or dependency changed.
+
+### Local evidence
+
+- `cargo test -p eggchaos-server --all-features --lib datagram::`: 21/21.
+- 60 consecutive isolated runs of the failing test: 60/60 pass.
+- `eggchaos-server` lib-suite repeats under `RUST_TEST_THREADS=4`: 5/5 pass.
+
+The original hosted failure remains unreproduced on this host; it stays a
+recorded outcome, not a pass. Closure still requires the exact-head hosted
+CI run named in the plan.
 
 ## Follow-on rules
 

@@ -11,8 +11,10 @@
 # non-authoritative unavailable provenance.
 #
 # Workloads are shortened via the existing size knobs without changing case
-# semantics. The datagram budget gate remains active; multiple rounds reduce
-# sensitivity to hosted-runner timing noise.
+# semantics. The datagram budget gate remains active. M068: the datagram leg
+# runs only the six budget cases, at 1000 datagrams x 5 rounds, so the p95
+# estimate rests on enough samples; scripts/datagram_budget.py decides the
+# budget from paired per-round ratios and rejects an incomplete sample set.
 set -eu
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -91,7 +93,12 @@ echo "bypass unavailable-provenance ok"
 
 # --- datagram: short full run through the wrapper -------------------------------
 DATAGRAM_OUT="$WORK/datagram.json"
-if ! EGGCHAOS_DATAGRAM_BENCH_DATAGRAMS=100 EGGCHAOS_DATAGRAM_BENCH_ROUNDS=3 \
+# M068: run only the six budget cases, with enough datagrams and rounds that
+# the p95 estimate is not decided by a handful of quantized samples. Still a
+# shortened workload: the release catalogue is not run, and the budget
+# analyzer separately enforces a complete sample set.
+if ! EGGCHAOS_DATAGRAM_BENCH_DATAGRAMS=1000 EGGCHAOS_DATAGRAM_BENCH_ROUNDS=5 \
+  EGGCHAOS_DATAGRAM_BENCH_CASES="direct_udp_echo,fixed_target_empty_plan,bare_fixed_target_relay,direct_windowed,bare_windowed,empty_plan_windowed" \
   EGGCHAOS_DATAGRAM_BENCH_OUTPUT="$DATAGRAM_OUT" \
   sh "$REPO_ROOT/scripts/benchmark_datagram.sh" >"$WORK/datagram.stdout" 2>"$WORK/datagram.stderr"; then
   cat "$WORK/datagram.stdout" >&2

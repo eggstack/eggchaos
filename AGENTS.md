@@ -90,11 +90,9 @@ Prefer deterministic Tokio-time tests; wall-clock assertions need justified tole
 **Active (in flight):**
 - `M063` (active; plan `063-control-plane-exposure-and-authentication-hardening.md`)
 - `M065` (active; plan `065-residual-runtime-and-qualification-tooling-hardening.md`)
-
-**Ready (next milestone):**
-- `M066` (ready; plan `066-datagram-association-capacity-accounting-and-test-determinism-corrective.md`)
-- `M067` (ready; plan `067-hosted-ci-job-scheduling-and-dependency-bump-landability-corrective.md`)
-- `M068` (ready; plan `068-datagram-performance-budget-measurement-robustness-corrective.md`)
+- `M066` (active; plan `066-datagram-association-capacity-accounting-and-test-determinism-corrective.md`)
+- `M067` (active; plan `067-hosted-ci-job-scheduling-and-dependency-bump-landability-corrective.md`)
+- `M068` (active; plan `068-datagram-performance-budget-measurement-robustness-corrective.md`)
 
 **Blocked (waiting on a predecessor closure):**
 - M064

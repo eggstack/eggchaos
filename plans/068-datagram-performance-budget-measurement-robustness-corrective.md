@@ -1,6 +1,6 @@
 # M068 — Datagram Performance Budget Measurement Robustness Corrective
 
-Status: ready
+Status: active
 Depends on: M062 closed; 2026-12-11 hosted CI observation on `2835a44d5dc9c28f4d4cc49689e6d78dc87b18cf`
 Role: performance-measurement robustness corrective for the M048 Tier B
 datagram budget gate; no threshold loosening without new evidence
@@ -287,6 +287,79 @@ The closure record under `plans/closure/` must include:
   changed threshold;
 - the full-gate transcript and the hosted `performance-provenance` result;
 - the diff summary proving no Cargo, protocol, or fault-semantic change.
+
+## Implementation record (2026-12-12, local)
+
+Status remains `active`: the distributions were taken on an exploratory
+dirty tree and exact-head hosted CI, including the
+`performance-provenance` job, has not run.
+
+### Delivered
+
+- `scripts/datagram_budget.py`: the budget authority. Ratios are the median
+  of paired per-round ratios; every violation carries its ratio name, value,
+  threshold, and direction; fewer than three rounds, a missing case or round,
+  or a degenerate denominator is `inconclusive` (exit 3); an explicit
+  single-case selection is `not_evaluated` (exit 0). Every threshold is the
+  pre-M068 value.
+- `scripts/benchmark_datagram.sh` delegates the decision instead of
+  re-implementing the comparison. Provenance, no-leak, and `authoritative`
+  semantics are unchanged.
+- `benchmarks/src/bin/datagram.rs`: additive
+  `EGGCHAOS_DATAGRAM_BENCH_CASES` selector and a `selected_cases` report
+  field. The case catalogue and case semantics are unchanged.
+- M048 Tier B runs only the six budget cases at 1000 datagrams x 5 rounds,
+  still a shortened workload and well inside the 12-minute job bound: the
+  gate-shaped leg reports `rounds: 5` with no missing case in about 1 s of
+  measurement time once the release binary is built, against about 165 s for
+  the full-catalogue 100 x 3 run on the measurement host.
+- `scripts/tests/test_datagram_budget.sh` (fixture, single authority,
+  shortened workload, exit-code contract, wiring) runs in `scripts/check.sh`.
+- `architecture/verification-qualification.md` records the method and the
+  distributions.
+
+### Recorded distributions (16-core Linux, exploratory dirty tree)
+
+All three workloads were measured over the six budget cases, so the
+comparison isolates workload size and estimator rather than the case set.
+"Failing runs" counts a run that missed any of the five thresholds.
+
+| Workload | Runs | matched tp <0.7 | matched p95 >1.6 | windowed <0.7 | unmatched tp <0.45 | unmatched p95 >2.5 | failing runs |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 x 3, ratio of medians (pre-M068) | 20 | 1 | 2 | 0 | 2 | 5 | 7 |
+| 100 x 3, paired estimator | 20 | 0 | 0 | 0 | 0 | 3 | 3 |
+| 400 x 5, paired | 20 | 0 | 0 | 0 | 1 | 2 | 2 |
+| 1000 x 5, paired | 12 | 0 | 0 | 0 | 0 | 1 | 1 |
+
+The pre-M068 configuration fails 35% of healthy runs; it is the cause of the
+hosted red, not a throughput regression. At 1000 x 5 the matched throughput
+range is 0.78-0.97, matched p95 1.07-1.29, windowed 0.87-1.20, and the
+direct-normalized throughput 0.48-0.53, and its single failing run missed
+only the topology-unmatched p95 ratio (2.68 against 2.5; median 2.13, range
+1.95-2.68). At 400 x 5 both failing runs missed that ratio (2.75 and
+2.58 against 2.5) and one also missed the direct-normalized throughput at
+0.4447, which is why 400 x 5 was not adopted as the Tier B workload.
+
+Discarding the first round did not improve that tail (400 x 5 still 2/20;
+1000 x 5 still 1/12), so the cold-start hypothesis is rejected and recorded
+as such. No threshold was changed: the unmatched-p95 tail is residual host
+jitter at a 20-30 us absolute p95, it is not the ratio that failed in hosted
+CI, and loosening an M023 contract on one host's data is not justified. A
+separate threshold decision, if wanted, needs hosted distributions.
+
+### Local evidence
+
+- `python3 scripts/datagram_budget.py --fixture`: pass.
+- `sh scripts/tests/test_datagram_budget.sh`: pass (pass 0, violation 1 with
+  the ratio named, inconclusive 3).
+- `sh scripts/tests/test_bench_provenance_artifacts.sh` (M048 Tier B): pass,
+  with the datagram leg reporting a complete five-round sample set and every
+  ratio inside its threshold.
+- 52 measured runs across the three workloads above.
+- Thresholds unchanged; no runtime, protocol, or fault-semantic diff.
+
+Closure still requires the hosted `performance-provenance` run on the exact
+candidate.
 
 ## Follow-on rules
 

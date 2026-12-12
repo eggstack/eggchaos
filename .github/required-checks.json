@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "ruleset": {
+    "id": 27505299,
+    "name": "main-protection",
+    "target": "branch",
+    "enforcement": "active",
+    "strict_required_status_checks_policy": true,
+    "readback": "gh api repos/eggstack/eggchaos/rulesets/27505299",
+    "recorded": "2026-12-12"
+  },
+  "contexts": [
+    {
+      "context": "check (windows-latest)",
+      "workflow": "ci.yml",
+      "job": "check"
+    },
+    {
+      "context": "check (ubuntu-latest)",
+      "workflow": "ci.yml",
+      "job": "check"
+    },
+    {
+      "context": "check (macos-latest)",
+      "workflow": "ci.yml",
+      "job": "check"
+    },
+    {
+      "context": "performance-provenance",
+      "workflow": "ci.yml",
+      "job": "performance-provenance"
+    },
+    {
+      "context": "api-gate",
+      "workflow": "ci.yml",
+      "job": "api-gate"
+    },
+    {
+      "context": "python-native (ubuntu-latest, 3.12)",
+      "workflow": "ci.yml",
+      "job": "python-native"
+    },
+    {
+      "context": "python-native (macos-latest, 3.12)",
+      "workflow": "ci.yml",
+      "job": "python-native"
+    },
+    {
+      "context": "language-clients (macos-latest, 3.11, 20)",
+      "workflow": "ci.yml",
+      "job": "language-clients"
+    },
+    {
+      "context": "language-clients (ubuntu-latest, 3.11, 20)",
+      "workflow": "ci.yml",
+      "job": "language-clients"
+    },
+    {
+      "context": "language-clients (macos-latest, 3.12, 22)",
+      "workflow": "ci.yml",
+      "job": "language-clients"
+    },
+    {
+      "context": "language-clients (ubuntu-latest, 3.12, 20)",
+      "workflow": "ci.yml",
+      "job": "language-clients"
+    },
+    {
+      "context": "language-clients (macos-latest, 3.11, 22)",
+      "workflow": "ci.yml",
+      "job": "language-clients"
+    },
+    {
+      "context": "language-clients (ubuntu-latest, 3.12, 22)",
+      "workflow": "ci.yml",
+      "job": "language-clients"
+    },
+    {
+      "context": "language-clients (macos-latest, 3.12, 20)",
+      "workflow": "ci.yml",
+      "job": "language-clients"
+    },
+    {
+      "context": "language-clients (ubuntu-latest, 3.11, 22)",
+      "workflow": "ci.yml",
+      "job": "language-clients"
+    },
+    {
+      "context": "review",
+      "workflow": "dependency-review.yml",
+      "job": "review"
+    }
+  ]
+}

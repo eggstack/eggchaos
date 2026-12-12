@@ -1,6 +1,6 @@
 # M067 — Hosted CI Job Scheduling and Dependency-Bump Landability Corrective
 
-Status: ready
+Status: active
 Depends on: M062 closed; 2026-12-11 Dependabot landing observation on
 `2835a44d5dc9c28f4d4cc49689e6d78dc87b18cf`
 Role: hosted-workflow scheduling and dependency-bump landability corrective;
@@ -241,8 +241,11 @@ gh run list --workflow CI --limit 10
 4. The guard is wired into both `scripts/check.sh` and a hosted job, and
    removing either wiring still trips the other.
 5. Dependabot's root Cargo grouping covers every crate the M059 guard
-   treats as workspace-inherited, and a grouped bump satisfies
-   `check_lock_coherence.py --check` on its own.
+   treats as workspace-inherited, and the documented landing path (a
+   consolidated lockfile change applied to all four lockfiles) satisfies
+   `check_lock_coherence.py --check`. Grouping alone cannot, because
+   Dependabot updates one directory per pull request (implementation
+   finding, 2026-12-12).
 6. The documentation states the required-context contract and the
    dependency-bump landing path.
 7. The full local gate and exact-head hosted CI are green, with no diff
@@ -279,6 +282,68 @@ The closure record under `plans/closure/` must include:
 - the documentation diff and the full-gate transcript;
 - confirmation that no Cargo, Rust, protocol, or release-workflow change is
   present.
+
+## Implementation record (2026-12-12, local)
+
+Status remains `active`: the contexts were read from the live ruleset and
+the in-tree guard passes, but exact-head hosted CI -- the proof that every
+required context is reported and satisfied on the candidate -- has not run.
+
+### Delivered
+
+- `.github/workflows/ci.yml`: `push` scoped to `branches: [main]`,
+  unqualified `pull_request` kept, and a top-level concurrency group
+  `ci-<workflow>-<ref>` with `cancel-in-progress: true`. No job name,
+  matrix, timeout, or required context changed.
+- `.github/required-checks.json`: the sixteen contexts of ruleset
+  `27505299` recorded from the live readback, each mapped to its producing
+  workflow and job, with the strict policy flag.
+- `scripts/check_ci_required_checks.py`: stdlib-only guard. It expands
+  `strategy.matrix` in declaration order, rejects unsupported
+  `include`/`exclude` shapes instead of guessing, and fails closed on a
+  missing job, a context no longer produced, an unqualified or non-`main`
+  `push` beside `pull_request`, a missing or incomplete concurrency block,
+  and a contract that stops recording the strict policy. `--fixture` pins
+  six drift cases.
+- Wiring: `scripts/tests/test_ci_required_checks.sh` in `scripts/check.sh`;
+  bare `--check` in the `language-clients` job.
+- `.github/dependabot.yml`: root Cargo group `workspace-inherited` covers
+  the eighteen non-first-party `[workspace.dependencies]` crates at
+  minor/patch scope, beside the existing `eggstack-first-party` group. The
+  weekly schedule and open-PR limits are unchanged.
+- `architecture/tooling-distribution.md` section 2 records the context
+  contract, the cancelled-context operator response, and the
+  dependency-bump landing path with the exact lockfile commands.
+
+### Implementation finding: grouping cannot complete a cross-workspace bump
+
+Measured against the real manifests and lockfiles, not assumed: bumping
+`http` only in the root lockfile reports workspace-inherited drift against
+`benchmarks/`, `fuzz/`, and `bindings/python-native/`; bumping
+`bytes` only in the root lockfile still drifts in `python-native`, which
+does not declare it directly. Dependabot updates one directory per pull
+request, so no group shape can refresh the sibling lockfiles in the same
+change.
+
+Acceptance criterion 5 is therefore restated: the group covers every
+workspace-inherited crate, and the landing path that satisfies
+`check_lock_coherence.py --check` is the consolidated lockfile change
+(2026-12-11 `#101` is the worked example). The limitation is recorded here
+and in the documentation rather than papered over; repository-side automation
+would need a write-capable Dependabot workflow and is out of this plan's
+least-privilege scope.
+
+### Local evidence
+
+- `python3 scripts/check_ci_required_checks.py --check`: pass; fixture with
+  six negative cases: pass.
+- `sh scripts/tests/test_ci_required_checks.sh`: pass (real tree, ruleset
+  identity, negative drift cases, dual wiring).
+- `.github/dependabot.yml` parses as YAML; the guard ignores it by design.
+- No Rust, manifest, lockfile, protocol, or release-workflow diff.
+
+Closure still requires the hosted candidate run with every required context
+reported, and the live-ruleset readback at that commit.
 
 ## Follow-on rules
 
