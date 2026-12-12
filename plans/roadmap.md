@@ -1,6 +1,6 @@
 # Eggchaos Long-Term Roadmap
 
-Status: M000–M062 are closed. M058 closed the historical v0.2.0 publication (tag `v0.2.0` on `b6a277d`, eight crates.io publishes, GitHub Release with five binaries + checksums, fresh-install verification green). M055 owns the historical 0.2.0 development-version baseline, M056 the release-contract implementation, M057 the historical exact-head qualification authority for the M056 DAG, and M059 the pre-publication hardening corrective. M060 remains the historical post-release documentation/status cleanup closure, with its hosted exact-head evidence gap reconciled additively by M061. M061 is closed as the M060 closure-evidence/plan-status consistency corrective on exact candidate `9791375` (hosted run `37366364200`, 15/15). M062 closed the current v0.2.1 publication on exact candidate `b0bc9b1` (ordinary CI `43516207980`, 15/15; pre-tag dispatch `43517314319`, 7/7; tag release `43520281822`, 7/7), with all eight Rust crates and five qualified binaries published. `v0.2.1` is current. M063 and M065 are active from the 2026-11-17 security audit at `62682d9`; M064 is blocked because the organization’s current GitHub Free plan does not expose required secret-scanning features. M063–M065 have no closure records.
+Status: M000–M062 are closed. M058 closed the historical v0.2.0 publication (tag `v0.2.0` on `b6a277d`, eight crates.io publishes, GitHub Release with five binaries + checksums, fresh-install verification green). M055 owns the historical 0.2.0 development-version baseline, M056 the release-contract implementation, M057 the historical exact-head qualification authority for the M056 DAG, and M059 the pre-publication hardening corrective. M060 remains the historical post-release documentation/status cleanup closure, with its hosted exact-head evidence gap reconciled additively by M061. M061 is closed as the M060 closure-evidence/plan-status consistency corrective on exact candidate `9791375` (hosted run `37366364200`, 15/15). M062 closed the current v0.2.1 publication on exact candidate `b0bc9b1` (ordinary CI `43516207980`, 15/15; pre-tag dispatch `43517314319`, 7/7; tag release `43520281822`, 7/7), with all eight Rust crates and five qualified binaries published. `v0.2.1` is current. M063 and M065 are active from the 2026-11-17 security audit at `62682d9`; M064 is blocked because the organization’s current GitHub Free plan does not expose required secret-scanning features. M063–M065 have no closure records. M066–M068 are ready from the 2026-12-11 Dependabot landing observation at `2835a44`: a diagnostic-first datagram association-capacity correctness corrective (M066), a hosted-CI job-scheduling and dependency-bump landability corrective (M067), and a datagram performance-budget measurement-robustness corrective (M068).
 
 ## 1. Mission
 
@@ -863,11 +863,16 @@ publication remain deferred under M058.
 - `M063` (active; plan `063-control-plane-exposure-and-authentication-hardening.md`)
 - `M065` (active; plan `065-residual-runtime-and-qualification-tooling-hardening.md`)
 
+**Ready (next milestone):**
+- `M066` (ready; plan `066-datagram-association-capacity-accounting-and-test-determinism-corrective.md`)
+- `M067` (ready; plan `067-hosted-ci-job-scheduling-and-dependency-bump-landability-corrective.md`)
+- `M068` (ready; plan `068-datagram-performance-budget-measurement-robustness-corrective.md`)
+
 **Blocked (waiting on a predecessor closure):**
 - M064
 
 **Highest closed milestone:** `M062` (see registry for closure evidence).
 
-**Execution order:** `M063`, `M065`
+**Execution order:** `M063`, `M065`, `M066`, `M067`, `M068`
 
 <!-- END eggchaos:planning-state -->

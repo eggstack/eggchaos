@@ -62,7 +62,7 @@ work supersedes them:
   for that DAG — it closed without hosted CI on its exact implementation SHA,
   which is exactly why M057 exists.
 - **M061 is closed** as the M060 closure-evidence/plan-status consistency corrective, on exact candidate `9791375` with hosted run `37366364200` green 15/15. It changed planning/evidence guards only and reconciled the M060 hosted-CI lineage plus 24 divergent plan headers; production and release surfaces stayed frozen.
-- **M062 closed** the `v0.2.1` patch release on exact candidate `b0bc9b1` (ordinary CI `43516207980`, 15/15; pre-tag dispatch `43517314319`, 7/7; tag release `43520281822`, 7/7). It published the eight Rust crates, attached the five tag-run binaries and checksums, verified a clean-cache CLI install, and reconciled current release documentation. M000–M062 are closed; M063 and M065 are active, and M064 is blocked by unavailable GitHub Free-plan security features (see `plans/registry.md`).
+- **M062 closed** the `v0.2.1` patch release on exact candidate `b0bc9b1` (ordinary CI `43516207980`, 15/15; pre-tag dispatch `43517314319`, 7/7; tag release `43520281822`, 7/7). It published the eight Rust crates, attached the five tag-run binaries and checksums, verified a clean-cache CLI install, and reconciled current release documentation. M000–M062 are closed; M063 and M065 are active, M066–M068 are ready follow-ups from the 2026-12-11 Dependabot landing observation, and M064 is blocked by unavailable GitHub Free-plan security features (see `plans/registry.md`).
 - **M060 closed** the post-release documentation/status and drift-guard cleanup
   corrective (candidate `e897cc4`). It changed no Rust source, manifest,
   lockfile, OpenAPI, generated contract, or package version; it added
@@ -333,11 +333,16 @@ python3 scripts/check_version_coherence.py --check  # M055 version coherence (ch
 - `M063` (active; plan `063-control-plane-exposure-and-authentication-hardening.md`)
 - `M065` (active; plan `065-residual-runtime-and-qualification-tooling-hardening.md`)
 
+**Ready (next milestone):**
+- `M066` (ready; plan `066-datagram-association-capacity-accounting-and-test-determinism-corrective.md`)
+- `M067` (ready; plan `067-hosted-ci-job-scheduling-and-dependency-bump-landability-corrective.md`)
+- `M068` (ready; plan `068-datagram-performance-budget-measurement-robustness-corrective.md`)
+
 **Blocked (waiting on a predecessor closure):**
 - M064
 
 **Highest closed milestone:** `M062` (see registry for closure evidence).
 
-**Execution order:** `M063`, `M065`
+**Execution order:** `M063`, `M065`, `M066`, `M067`, `M068`
 
 <!-- END eggchaos:planning-state -->
