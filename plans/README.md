@@ -27,13 +27,14 @@ This directory holds the project's architecture decisions, milestone plans, stat
 **Active (in flight):**
 - `M063` (active; plan `063-control-plane-exposure-and-authentication-hardening.md`)
 - `M065` (active; plan `065-residual-runtime-and-qualification-tooling-hardening.md`)
+- `M069` (active; plan `069-v0-2-2-patch-release.md`)
 
 **Blocked (waiting on a predecessor closure):**
 - M064
 
 **Highest closed milestone:** `M068` (see registry for closure evidence).
 
-**Execution order:** `M063`, `M065`
+**Execution order:** `M063`, `M065`, `M069`
 
 <!-- END eggchaos:planning-state -->
 ## Status and closure rules
