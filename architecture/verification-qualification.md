@@ -505,7 +505,10 @@ its own evidence. An incomplete sample set is reported as
   3.11/3.12 × node 20/22`: cleanup-trap regression, fetcher-contract
   regression (`test_fetch_toxiproxy_post_v2_12_contract.sh`), M048
   CI-integration structural guard (`test_ci_provenance_integration.sh`),
-  OpenAPI drift, Python/TS checks, live cross-language qualification)
+  plus the M053/M055/M059/M060/M067 guards (planning state, version
+  coherence, lint inheritance, lock coherence, action pins, required
+  checks, release-state docs), OpenAPI drift, Python/TS checks, live
+  cross-language qualification)
   and job `python-native` (M035; `[ubuntu-latest, macos-latest] × python
   3.12` with `maturin==1.16.0`: embed/binding checks plus
   remote/native conformance on native-host wheels).
