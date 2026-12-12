@@ -22,6 +22,11 @@ explicitly in "Regression test" with the evidence that does exist.
 
 Implementation commits: `80c304c` (plan registration and projections) and
 `1ea8f1c` (implementation and evidence).
+- Closure commit (this status transition): `8447c8ff3912a2f5cdb425e0a6aac4b0003350d3`;
+  hosted CI for that commit:
+  [run 48938666571](https://github.com/eggstack/eggchaos/actions/runs/48938666571),
+  conclusion `success`, all sixteen required contexts reported and
+  `SUCCESS`.
 
 ## Diagnostic trace
 
