@@ -1,6 +1,9 @@
 # M066 — Datagram Association Capacity Accounting and Test-Determinism Corrective
 
-Status: active
+Status: closed
+
+Closure evidence: `plans/closure/M066-datagram-association-capacity-accounting-and-test-determinism-corrective-closure.md`.
+
 Depends on: M062 closed; 2026-12-11 hosted CI observation on `2835a44`
 Role: diagnostic-first corrective for one observed non-deterministic datagram
 association-capacity assertion and for the hosted-CI evidence that exposed it
@@ -293,9 +296,10 @@ The closure record under `plans/closure/` must include:
 
 ## Implementation record (2026-12-12, local)
 
-Status remains `active`: the hosted failure was not reproduced under any
-local profile and exact-head hosted CI has not run, so this is not a closure
-record.
+Superseded by the closure record: exact-head hosted CI ran green on the
+candidate (`1ea8f1c`, run `48930910601`), the hosted failure was not
+reproduced under any local profile, and the closure record retains both facts
+plus the temporary pre-fix refill measurement.
 
 ### Root cause
 

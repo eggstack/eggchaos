@@ -1,6 +1,9 @@
 # M068 — Datagram Performance Budget Measurement Robustness Corrective
 
-Status: active
+Status: closed
+
+Closure evidence: `plans/closure/M068-datagram-performance-budget-measurement-robustness-corrective-closure.md`.
+
 Depends on: M062 closed; 2026-12-11 hosted CI observation on `2835a44d5dc9c28f4d4cc49689e6d78dc87b18cf`
 Role: performance-measurement robustness corrective for the M048 Tier B
 datagram budget gate; no threshold loosening without new evidence
@@ -290,9 +293,11 @@ The closure record under `plans/closure/` must include:
 
 ## Implementation record (2026-12-12, local)
 
-Status remains `active`: the distributions were taken on an exploratory
-dirty tree and exact-head hosted CI, including the
-`performance-provenance` job, has not run.
+Superseded by the closure record: exact-head hosted CI ran green on the
+candidate (`1ea8f1c`, run `48930910601`), including `performance-provenance`
+in 1m10s with a complete five-round sample set, so the exploratory dirt
+window is supplied by the closure record's contention distribution and the
+hosted result rather than left open.
 
 ### Delivered
 

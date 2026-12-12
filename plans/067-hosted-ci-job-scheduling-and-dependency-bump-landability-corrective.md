@@ -1,6 +1,9 @@
 # M067 — Hosted CI Job Scheduling and Dependency-Bump Landability Corrective
 
-Status: active
+Status: closed
+
+Closure evidence: `plans/closure/M067-hosted-ci-job-scheduling-and-dependency-bump-landability-corrective-closure.md`.
+
 Depends on: M062 closed; 2026-12-11 Dependabot landing observation on
 `2835a44d5dc9c28f4d4cc49689e6d78dc87b18cf`
 Role: hosted-workflow scheduling and dependency-bump landability corrective;
@@ -285,9 +288,10 @@ The closure record under `plans/closure/` must include:
 
 ## Implementation record (2026-12-12, local)
 
-Status remains `active`: the contexts were read from the live ruleset and
-the in-tree guard passes, but exact-head hosted CI -- the proof that every
-required context is reported and satisfied on the candidate -- has not run.
+Superseded by the closure record: exact-head hosted CI ran green on the
+candidate (`1ea8f1c`, run `48930910601`) with every required context
+reported and satisfied, so the guard's positive and negative transcripts are
+joined by the hosted proof this record was waiting for.
 
 ### Delivered
 
