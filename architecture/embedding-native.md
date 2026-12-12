@@ -13,7 +13,7 @@ Authority layers are:
 - M051 owns `operations.rs` typed delegation (`eggchaos-server`); M052
   owns the `runtime/control_datagram.rs` textual split; M050 owns the
   per-family `ScenarioRegistry` consolidation. M058 records the `v0.2.0`
-  release, and M062 is the current published `v0.2.1` release authority.
+  release, and M069 is the current published `v0.2.2` release authority.
 
 `docs/control-plane.md:210-217` and `bindings/python-native/README.md`
 are summaries, not the spec. All paths below are relative to the

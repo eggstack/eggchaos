@@ -6,14 +6,18 @@ workflows (`.github/workflows/`), dependency/supply-chain policy
 (`Cargo.toml`, `deny.toml`, `rust-toolchain.toml`), shipped artifacts
 (`dist/`), and the `plans/` governance authority that gates any release.
 
-Published `v0.2.1` (annotated tag object
-`27e7af53f78abdc08489bb2681e4b31f93af6b25`, peeling to candidate
-`b0bc9b1c3aeac6855ea4b82ea71a78f141197828`; GitHub Release
-`eggchaos v0.2.1`) is the current release. All eight Rust workspace crates
-are `0.2.1` on crates.io. Published `v0.2.0` and `v0.1.0` are preserved as
-immutable history. Native `/v1`, config schema v1, RNG v1, and provenance
-schema v1 are unchanged. M000–M062 are closed and no milestone is active or
-ready (`plans/registry.md` is the status authority). M019
+Published `v0.2.2` (annotated tag object
+`452d5901c73672afc1ab7e6183da5009907e0914`, peeling to candidate
+`0a57084798fc4545b079fb84d43790efe73f89ca`; GitHub Release
+`eggchaos v0.2.2`) is the current release. All eight Rust workspace crates
+are `0.2.2` on crates.io. Published `v0.2.1`, `v0.2.0`, and `v0.1.0` are
+preserved as immutable history. The native `/v1` route set, the configuration
+schema version (1), RNG v1, and provenance schema v1 are unchanged; the release
+adds the optional `[admin].allowed_hosts` key and the `invalid_host`,
+`invalid_origin`, and `unsupported_media_type` error codes. M000–M062 and
+M066–M069 are closed;
+M063 and M065 remain active and M064 is blocked (`plans/registry.md` is the
+status authority). M019
 closed at `ca527db` and remains the final v0.1.0 pre-tag release-candidate
 authority; later tranches do not rewrite it. M041 closed at
 `724b967da04579282dd8bfc7a81dc4fe55d034a2` (hosted run `36219464594`,
@@ -483,7 +487,7 @@ with a privileged token.
   follow only if explicitly distinguished from the qualified code
   candidate.
 - Tagging, crates.io publication (in verified order), and GitHub Release
-  creation remain explicit owner actions; they were completed for `v0.2.1`
+  creation remain explicit owner actions; they were completed for `v0.2.1` and `v0.2.2`
   only after exact-candidate qualification. Do not automate them off `main`
   pushes.
 
@@ -617,10 +621,10 @@ closure; neither may claim unsupported behavior.
    lineage), M056 the release-contract implementation, M057 at
    `818e567` the final hosted qualification authority for that DAG,
    M059 at `1409d0f` the pre-publication hardening authority, M058 at
-   `b6a277d` the historical published `v0.2.0` authority, and M062 at
-   `b0bc9b1` the current published `v0.2.1` authority (ordinary CI
-   `43516207980`, pre-tag dispatch `43517314319`, tag release
-   `43520281822`, all green).
+   `b6a277d` the historical published `v0.2.0` authority, M062 at
+   `b0bc9b1` the historical `v0.2.1` publication authority, and
+   M069 closed at `0a5708` as the current published `v0.2.2` authority
+   (ordinary CI, pre-tag dispatch, and tag release all green).
    The 14/14 hosted matrix must remain green (3 `check` + 1
    `performance-provenance` + 8 `language-clients` + 2
    `python-native`, per M057's recorded hosted run `36490497114`).

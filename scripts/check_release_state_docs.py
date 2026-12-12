@@ -8,7 +8,8 @@ table and then checks a small, named set of live documents for
 concrete claims that contradict that derivation.
 
 The guard remains narrowly scoped to named release-state documents
-(first added under M060, extended for the v0.2.1 release under M062). It
+(first added under M060, extended for the v0.2.1 release under M062 and
+for the v0.2.2 release under M069). It
 checks explicit positive/negative fixtures so a stale
 phrase fails and historical context does not. It scans only the named
 current-state documents, never historical numbered plans, ADRs,
@@ -35,9 +36,10 @@ REGISTRY_PATH = REPO_ROOT / "plans" / "registry.md"
 
 # Published-release milestones whose `closed` claims are asserted by
 # this guard. M058 remains the v0.2.0 historical publication authority;
-# M062 is the current v0.2.1 publication authority.
-PUBLISHED_RELEASE_MILESTONES = ("M058",)
-CURRENT_RELEASE_MILESTONES = ("M062",)
+# M069 is the current v0.2.2 publication authority; M062 remains the
+# historical v0.2.1 authority.
+PUBLISHED_RELEASE_MILESTONES = ("M058", "M062")
+CURRENT_RELEASE_MILESTONES = ("M069",)
 PRE_PUBLICATION_HARDENING_MILESTONES = ("M059",)
 POST_RELEASE_CLEANUP_MILESTONES = ("M060",)
 
@@ -215,55 +217,71 @@ CLAIMS = [
         "architecture/tooling-distribution.md",
         "tooling-distribution must describe the deny boundary",
     ),
-    # --- M062 is closed and v0.2.1 is the current published release ---
+    # --- M069 is closed and v0.2.2 is the current published release ---
     (
         "must_be_present",
-        "M062",
-        re.compile(r"v0\.2\.1` is the current Eggchaos release"),
-        "docs/release-notes-v0.2.1.md",
-        "v0.2.1 release notes must record current published status",
+        "M069",
+        re.compile(r"`v0\.2\.2` is the current Eggchaos release"),
+        "docs/release-notes-v0.2.2.md",
+        "v0.2.2 release notes must record current published status",
     ),
     (
         "must_be_present",
-        "M062",
-        re.compile(r"cargo install eggchaos-cli --version 0\.2\.1 --locked"),
+        "M069",
+        re.compile(r"cargo install eggchaos-cli --version 0\.2\.2 --locked"),
         "README.md",
         "README install command must use the current published CLI version",
     ),
     (
         "must_be_present",
-        "M062",
-        re.compile(r"v0\.2\.1` published 2026-11-13"),
+        "M069",
+        re.compile(r"`v0\.2\.2` published 2026-12-12"),
         "SECURITY.md",
         "SECURITY.md must show the current published version and date",
     ),
     (
         "must_be_present",
-        "M062",
-        re.compile(r"Published `v0\.2\.1` is the current release"),
+        "M069",
+        re.compile(r"Published `v0\.2\.2` is the current release"),
         "architecture/overview.md",
-        "overview must identify v0.2.1 as the current release",
+        "overview must identify v0.2.2 as the current release",
     ),
     (
         "must_be_present",
-        "M062",
-        re.compile(r"M062 closed"),
+        "M069",
+        re.compile(r"M069 closed"),
         "architecture/overview.md",
-        "overview must record M062 closed",
+        "overview must record M069 closed",
+    ),
+    (
+        "must_be_present",
+        "M069",
+        re.compile(r"(?s)Published `v0\.2\.2`.*?is the current release"),
+        "architecture/tooling-distribution.md",
+        "tooling-distribution must identify v0.2.2 as current",
+    ),
+    (
+        "must_be_present",
+        "M069",
+        re.compile(r"M069 closed"),
+        "architecture/tooling-distribution.md",
+        "tooling-distribution must record M069 closed",
+    ),
+    # --- v0.2.1 is historical: its notes must point at the superseding
+    #     release and must not claim to be current.
+    (
+        "must_be_absent",
+        "M062",
+        re.compile(r"`v0\.2\.1` is the current Eggchaos release"),
+        "docs/release-notes-v0.2.1.md",
+        "v0.2.1 release notes must not claim to be the current release",
     ),
     (
         "must_be_present",
         "M062",
-        re.compile(r"(?s)Published `v0\.2\.1`.*?is the current release"),
-        "architecture/tooling-distribution.md",
-        "tooling-distribution must identify v0.2.1 as current",
-    ),
-    (
-        "must_be_present",
-        "M062",
-        re.compile(r"M062 closed"),
-        "architecture/tooling-distribution.md",
-        "tooling-distribution must record M062 closed",
+        re.compile(r"superseded by `v0\.2\.2`"),
+        "docs/release-notes-v0.2.1.md",
+        "v0.2.1 release notes must point at the superseding release",
     ),
 ]
 
@@ -350,19 +368,20 @@ def run_fixture() -> bool:
             "| M058 | `058-publication.md` | closed | — | done |\n"
             "| M059 | `059-hardening.md` | closed | — | done |\n"
             "| M062 | `062-v0-2-1-patch-release.md` | closed | — | published |\n"
+            "| M069 | `069-v0-2-2-patch-release.md` | closed | — | published |\n"
             "| M060 | `060-cleanup.md` | ready | — | next |\n"
         )
         write_doc("plans/registry.md", registry, base)
         write_doc(
             "README.md",
-            "cargo install eggchaos-cli --version 0.2.1 --locked\n",
+            "cargo install eggchaos-cli --version 0.2.2 --locked\n",
             base,
         )
         write_doc(
             "SECURITY.md",
             "| Line    | Status                                              |\n"
             "| ------- | --------------------------------------------------- |\n"
-            "| v0.2.x  | Supported (current published release line; `v0.2.1` published 2026-11-13) |\n",
+            "| v0.2.x  | Supported (current published release line; `v0.2.2` published 2026-12-12) |\n",
             base,
         )
         write_doc(
@@ -372,17 +391,23 @@ def run_fixture() -> bool:
         )
         write_doc(
             "docs/release-notes-v0.2.1.md",
-            "Status: **published**. `v0.2.1` is the current Eggchaos release.\n",
+            "Status: **published and superseded**. `v0.2.1` was the prior "
+            "release, superseded by `v0.2.2`.\n",
+            base,
+        )
+        write_doc(
+            "docs/release-notes-v0.2.2.md",
+            "Status: **published**. `v0.2.2` is the current Eggchaos release.\n",
             base,
         )
         write_doc(
             "architecture/overview.md",
-            "Published `v0.2.1` is the current release. M059 closed on `1409d0f`; M058 closed the v0.2.0 publication on `b6a277d`; M062 closed.\n",
+            "Published `v0.2.2` is the current release. M059 closed on `1409d0f`; M058 closed the v0.2.0 publication on `b6a277d`; M062 closed; M069 closed.\n",
             base,
         )
         write_doc(
             "architecture/tooling-distribution.md",
-            "Published `v0.2.1` is the current release. M062 closed. "
+            "Published `v0.2.2` is the current release. M062 closed. M069 closed. "
             "Unconditional lockfile install: npm ci --ignore-scripts --no-audit --no-fund. "
             "Python-native crate root deny(unsafe_code) plus item-scoped allow only on the macro-facing bridge.\n",
             base,
