@@ -33,6 +33,17 @@ fn install_tls_provider() {
     let _ = provider.install_default();
 }
 
+#[cfg(feature = "http2")]
+/// Start a server config builder with the workspace's ring provider.
+///
+/// rustls 0.23.49 deprecates `ServerConfig::builder()` in favour of
+/// `builder_with_provider()`; the workspace still selects `ring` (see
+/// `install_tls_provider`), so pass that provider explicitly.
+#[allow(deprecated)]
+fn server_config_builder() -> rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVersions> {
+    rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+}
+
 fn fault(id: &str, kind: FaultKind) -> FaultSpec {
     FaultSpec {
         id: FaultId::new(id).unwrap(),
@@ -733,7 +744,9 @@ async fn eggfetch_owns_tls_and_http2_over_the_physical_chaos_stream() {
 
     install_tls_provider();
     let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let server_config = rustls::ServerConfig::builder()
+    let server_config = server_config_builder()
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(
             vec![CertificateDer::from(certificate.cert.der().to_vec())],
