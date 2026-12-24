@@ -32,6 +32,16 @@ fn install_tls_provider() {
     let _ = provider.install_default();
 }
 
+/// Start a server config builder with the workspace's ring provider.
+///
+/// rustls 0.23.49 deprecates `ServerConfig::builder()` in favour of
+/// `builder_with_provider()`; the workspace still selects `ring` (see
+/// `install_tls_provider`), so pass that provider explicitly.
+#[allow(deprecated)]
+fn server_config_builder() -> rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVersions> {
+    rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+}
+
 fn fault(id: &str, kind: FaultKind) -> FaultSpec {
     FaultSpec {
         id: eggchaos_core::FaultId::new(id).unwrap(),
@@ -144,7 +154,9 @@ async fn h1_keepalive_survives_live_policy_update() {
 async fn https_valid_added_ca_is_trusted() {
     install_tls_provider();
     let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let server_config = rustls::ServerConfig::builder()
+    let server_config = server_config_builder()
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(
             vec![rustls::pki_types::CertificateDer::from(
@@ -190,7 +202,9 @@ async fn https_valid_added_ca_is_trusted() {
 async fn https_invalid_certificate_is_rejected() {
     install_tls_provider();
     let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let server_config = rustls::ServerConfig::builder()
+    let server_config = server_config_builder()
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(
             vec![rustls::pki_types::CertificateDer::from(
@@ -238,7 +252,9 @@ async fn h2_concurrent_streams_share_one_chaos_connection() {
 
     install_tls_provider();
     let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let mut server_config = rustls::ServerConfig::builder()
+    let mut server_config = server_config_builder()
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(
             vec![rustls::pki_types::CertificateDer::from(
