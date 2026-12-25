@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
-"""Derive SDK contract artifacts from the M032 OpenAPI authority.
+"""Derive SDK contract artifacts from the OpenAPI authority.
 
-Reads api/openapi/eggchaos-v1.yaml (the checked-in native contract,
-drift-checked against eggchaos-protocol by contract_drift.rs) and emits:
-
-- bindings/_contract/operations.json (shared snapshot for both SDKs)
-- bindings/python-client/eggchaos_client/_generated.py (operation table)
-- bindings/typescript-client/src/generated.ts (operation table + tag unions)
-
-Output is deterministic (sorted keys, fixed separators). CI fails when
-regeneration changes committed artifacts unexpectedly.
+Reads api/openapi/eggchaos-v1.yaml and emits the shared operations snapshot
+plus the Python and TypeScript operation tables. Output is deterministic;
+CI fails when regeneration changes committed artifacts.
 """
 
 import json

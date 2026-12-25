@@ -1,5 +1,4 @@
-"""Contract drift: the SDK operation registry must equal the shared
-snapshot derived from the M032 OpenAPI authority."""
+"""Contract drift: the SDK operation registry must equal the shared snapshot."""
 
 import json
 from pathlib import Path

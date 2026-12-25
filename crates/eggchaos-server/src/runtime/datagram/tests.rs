@@ -1,6 +1,5 @@
-//! Datagram runtime regression suite: isolation, lifecycle, capacity,
-//! multi-response routing, idle expiry, duplication, rollback, IPv6, and the
-//! M024 setup-race guarantees.
+//! Regression tests for UDP association lifecycle, limits, and routing.
+
 use std::{
     io,
     net::SocketAddr,
@@ -29,17 +28,6 @@ fn limits() -> DatagramQueueLimits {
     }
 }
 
-/// M066: bind `count` client sockets and keep the whole wave alive.
-///
-/// The association registry is keyed by client `SocketAddr`. A test loop that
-/// binds a fresh `:0` socket, sends, and drops it before the next iteration
-/// can be handed the *same* ephemeral port: UDP has no `TIME_WAIT`, so the
-/// freed port is immediately reusable. The runtime then correctly serves both
-/// logical clients from one association, so an `associations().len()`
-/// assertion under-counts even though every client received its echo. Live
-/// sockets cannot share a local port, so holding the wave open makes every
-/// client address distinct by construction and keeps the count assertion
-/// exact.
 async fn live_client_wave(count: usize) -> Vec<(UdpSocket, SocketAddr)> {
     let mut clients = Vec::with_capacity(count);
     for _ in 0..count {
@@ -58,7 +46,6 @@ async fn live_client_wave(count: usize) -> Vec<(UdpSocket, SocketAddr)> {
     clients
 }
 
-// M059: 64 KiB echo buffer matches the max datagram path under test.
 #[allow(clippy::large_stack_arrays)]
 async fn echo_target() -> (SocketAddr, CancellationToken) {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -109,8 +96,6 @@ async fn direct_setup(
     )
 }
 
-// M059: `async` retained so reservation-poll call sites share one await
-// shape even though the body is currently lock-only.
 #[allow(clippy::unused_async)]
 async fn starting_reservation(state: &ProxyState, client: SocketAddr) -> Arc<StartingReservation> {
     state
@@ -143,7 +128,6 @@ fn spawn_resolve(
     tokio::spawn(async move { resolve_association(socket, &state, client).await })
 }
 
-// M059: 64 KiB echo buffer matches the max datagram path under test.
 #[allow(clippy::large_stack_arrays)]
 async fn multi_response_target() -> (SocketAddr, CancellationToken, Arc<Mutex<Vec<SocketAddr>>>) {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -472,7 +456,6 @@ async fn restart_patch_bind_failure_keeps_old_udp_listener_serving() {
 }
 
 #[tokio::test]
-// M059: 64 KiB echo buffer matches the max datagram path under test.
 #[allow(clippy::large_stack_arrays)]
 async fn ipv6_loopback_works_when_host_capability_is_available() {
     let target_socket = match UdpSocket::bind("[::1]:0").await {
@@ -552,8 +535,7 @@ async fn ipv6_loopback_works_when_host_capability_is_available() {
 #[tokio::test]
 async fn concurrent_first_datagrams_for_one_client_create_one_association() {
     let (target, stop_target) = echo_target().await;
-    // A deep test-only ingress bound keeps all 32 racing datagrams; the
-    // point here is setup convergence, not the bounded-ingress drop path.
+    // Keep ingress above the racing wave; this test targets setup convergence.
     let runtime = DatagramRuntime::new(DatagramRuntimeLimits {
         ingress_per_association: 64,
         ..DatagramRuntimeLimits::default()
@@ -572,8 +554,7 @@ async fn concurrent_first_datagrams_for_one_client_create_one_association() {
         tasks.spawn(async move {
             let payload = [index; 8];
             client.send_to(&payload, listen).await.unwrap();
-            // Tasks share one socket, so each receives an arbitrary reply
-            // from the racing wave; the set of all replies must match.
+            // Shared-socket replies may reach any task; compare the full reply set.
             let mut buf = [0u8; 32];
             let (size, _) = timeout(Duration::from_secs(5), client.recv_from(&mut buf))
                 .await
@@ -592,8 +573,6 @@ async fn concurrent_first_datagrams_for_one_client_create_one_association() {
         expected.push(vec![index; 8]);
     }
     assert_eq!(seen, expected);
-    // Exactly one association owns this client address: racing setups must
-    // converge rather than publish duplicates or leak reservations.
     let associations = runtime.associations().await;
     assert_eq!(associations.len(), 1);
     assert_eq!(associations[0].ingress_datagrams, 32);
@@ -619,9 +598,6 @@ async fn simultaneous_new_clients_respect_global_and_proxy_caps() {
     let view = runtime.create_proxy(spec).await.unwrap();
     let listen = view.bound_addr.unwrap();
     let mut tasks = tokio::task::JoinSet::new();
-    // M066: bind the whole wave before any task starts so the eight client
-    // addresses are distinct by construction and the capacity assertion below
-    // measures admission, not ephemeral-port allocation luck.
     for (client, _) in live_client_wave(8).await {
         tasks.spawn(async move {
             client.send_to(b"hello", listen).await.unwrap();
@@ -632,8 +608,6 @@ async fn simultaneous_new_clients_respect_global_and_proxy_caps() {
     while let Some(outcome) = tasks.join_next().await {
         outcome.unwrap();
     }
-    // Capacity holds exactly: no duplicate slots, no over-admission, and
-    // rejected clients are counted rather than silently dropped.
     let associations = runtime.associations().await;
     assert_eq!(associations.len(), 4);
     let view = timeout(Duration::from_secs(2), async {
@@ -648,16 +622,9 @@ async fn simultaneous_new_clients_respect_global_and_proxy_caps() {
     .await
     .unwrap();
     assert_eq!(view.association_capacity_rejections, 4);
-    // Killing every live association releases global capacity exactly, so
-    // a full new wave fits again with no leaked reservation.
     for association in runtime.associations().await {
         assert!(runtime.kill_association(association.id).await);
     }
-    // M066: hold all four replacement clients open for the wave. Binding,
-    // sending, and dropping one client per iteration lets the OS recycle a
-    // source port; the registry is keyed by client address, so the recycled
-    // client is served by the previous association and the count reads 3 even
-    // though every client received its echo.
     let clients = live_client_wave(4).await;
     for (client, _) in &clients {
         client.send_to(b"again", listen).await.unwrap();
@@ -673,11 +640,6 @@ async fn simultaneous_new_clients_respect_global_and_proxy_caps() {
     stop_target.cancel();
 }
 
-/// M066 characterization: a client that reuses a just-released source port is
-/// the *same* address to the registry, so it is served by the live association
-/// instead of creating a second one. This is the documented keying behaviour
-/// that made a count assertion over a bind/send/drop loop non-deterministic:
-/// four echoes can legitimately correspond to three associations.
 #[tokio::test]
 async fn recycled_client_source_port_shares_one_association() {
     let (target, stop_target) = echo_target().await;
@@ -700,9 +662,7 @@ async fn recycled_client_source_port_shares_one_association() {
     assert_eq!(&buf[..size], b"one");
     drop(first);
 
-    // UDP has no TIME_WAIT: the released source address rebinds immediately.
-    // Some hosts refuse the rebind outright; the address-collapse semantics are
-    // already covered by the racing-setup tests, so skip rather than fail.
+    // UDP source ports can be reused immediately after close.
     let second = match UdpSocket::bind(client_addr).await {
         Ok(socket) => socket,
         Err(error) => {
@@ -719,14 +679,10 @@ async fn recycled_client_source_port_shares_one_association() {
         .unwrap();
     assert_eq!(&buf[..size], b"two");
 
-    // Two logical clients, two echoes, one association: the keying rule the
-    // corrected capacity tests must not accidentally depend on.
     let associations = runtime.associations().await;
     assert_eq!(associations.len(), 1);
     assert_eq!(associations[0].client, client_addr);
     assert_eq!(associations[0].ingress_datagrams, 2);
-    // `egress_datagrams` counts writes in both directions: the two upstream
-    // forwards plus the two downstream replies.
     assert_eq!(associations[0].egress_datagrams, 4);
     runtime.delete_proxy("recycle").await.unwrap();
     assert!(runtime.associations().await.is_empty());
@@ -746,8 +702,6 @@ async fn delete_during_setup_storm_leaves_no_leaked_capacity() {
     spec.max_associations = 8;
     let view = runtime.create_proxy(spec).await.unwrap();
     let listen = view.bound_addr.unwrap();
-    // Blast distinct new clients while deleting the proxy mid-storm: setup
-    // reservations abandoned by the drain must release global capacity.
     let sender = tokio::spawn(async move {
         for _ in 0..64 {
             if let Ok(client) = UdpSocket::bind("127.0.0.1:0").await {
@@ -759,8 +713,6 @@ async fn delete_during_setup_storm_leaves_no_leaked_capacity() {
     tokio::task::yield_now().await;
     runtime.delete_proxy("storm").await.unwrap();
     sender.await.unwrap();
-    // A fresh proxy on the same runtime can still use the full global
-    // budget, proving no Starting reservation or task leaked.
     let mut spec = DatagramProxySpec::new(
         "storm-after",
         "127.0.0.1:0".parse().unwrap(),
@@ -771,8 +723,6 @@ async fn delete_during_setup_storm_leaves_no_leaked_capacity() {
     spec.max_associations = 8;
     let view = runtime.create_proxy(spec).await.unwrap();
     let listen = view.bound_addr.unwrap();
-    // M066: one live socket per client keeps all eight source addresses
-    // distinct, so the count measures leaked capacity rather than port reuse.
     let clients = live_client_wave(8).await;
     for (client, _) in &clients {
         client.send_to(b"clean", listen).await.unwrap();

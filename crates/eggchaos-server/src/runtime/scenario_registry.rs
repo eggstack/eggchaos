@@ -1,14 +1,5 @@
-//! Unified scenario run lifecycle registry.
-//!
-//! M050 consolidates the duplicated per-family run/record/token/admission
-//! bookkeeping into a single internal authority while preserving the
-//! Scenario V1 and Scenario V2 semantic authorities and the existing
-//! per-family `MAX_SCENARIO_RUNS = 32` capacity.
-//!
-//! Public `ControlState` methods stay unchanged in name and signature;
-//! each is now a thin wrapper over the registry. The single
-//! `next_run_id` allocator and single `JoinSet` supervisor remain the
-//! only run-ID and task authorities.
+//! Shared lifecycle bookkeeping for Scenario V1 and V2 runs.
+//! Run records and per-family admission remain distinct.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -29,16 +20,10 @@ pub(crate) enum ScenarioFamily {
     V2,
 }
 
-/// Per-family capacity for active + retained runs. The consolidated
-/// registry preserves the pre-M050 effective capability: 32 V1 runs
-/// AND 32 V2 runs concurrently. The two families share admission
-/// logic but never collapse into a single global quota.
+/// Maximum active and retained runs per scenario family.
 pub(crate) const SCENARIO_FAMILY_CAPACITY: usize = 32;
 
-/// Internal registry owning run records and cancellation tokens for
-/// both scenario families. The `next_run_id` allocator and the
-/// scenario `JoinSet` supervisor stay where they are; this registry
-/// owns the *bookkeeping* the previous per-family maps used to do.
+/// Owns run records and cancellation tokens for both scenario families.
 pub(crate) struct ScenarioRegistry {
     v1_runs: BTreeMap<u64, ScenarioRunRecord>,
     v2_runs: BTreeMap<u64, ScenarioScheduleRunRecord>,
@@ -338,7 +323,6 @@ mod tests {
     #[test]
     fn active_capacity_is_per_family() {
         let mut reg = ScenarioRegistry::new();
-        // Fill V1 to capacity.
         for id in 1..=SCENARIO_FAMILY_CAPACITY as u64 {
             assert!(
                 reg.admit_v1(id, v1_record(id, ScenarioRunStatus::Pending))
@@ -351,11 +335,9 @@ mod tests {
                 .unwrap_err(),
             AdmitError::CapacityExceeded
         );
-        // V2 still admits freely.
         assert!(reg
             .admit_v2(1, v2_record(1, ScheduleRunStatus::Pending))
             .is_ok());
-        // And V1 can admit if a slot opens up.
         reg.update_v1(1, |r| r.status = ScenarioRunStatus::Completed);
         assert_eq!(reg.active_v1_count(), SCENARIO_FAMILY_CAPACITY - 1);
         assert!(reg
@@ -391,13 +373,11 @@ mod tests {
             reg.admit_v2(id, v2_record(id, ScheduleRunStatus::Pending))
                 .unwrap();
         }
-        // Mark one V1 entry as finished and try to admit a fresh V1.
         reg.update_v1(1, |r| r.status = ScenarioRunStatus::Completed);
         assert!(reg
             .admit_v1(100, v1_record(100, ScenarioRunStatus::Pending))
             .is_ok());
         assert!(reg.get_v1(1).is_none());
-        // V2 records are untouched: every original V2 entry is still present.
         for id in 1..=SCENARIO_FAMILY_CAPACITY as u64 {
             assert!(reg.get_v2(id).is_some());
         }
@@ -437,8 +417,6 @@ mod tests {
         let mut reg = ScenarioRegistry::new();
         assert!(reg.get_v1(99).is_none());
         assert!(reg.get_v2(99).is_none());
-        // Update on missing ID is a silent no-op, mirroring the
-        // pre-M050 `update_scenario_run` / `update_schedule_v2_run` contract.
         reg.update_v1(99, |r| r.applied += 1);
         reg.update_v2(99, |r| r.applied += 1);
     }

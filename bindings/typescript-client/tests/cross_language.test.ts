@@ -21,7 +21,6 @@ function loadFixtures(): Array<{ name: string; method: string; path: string; wir
     try {
       return JSON.parse(readFileSync(candidate, "utf-8")).cases;
     } catch {
-      // try next
     }
   }
   throw new Error("cross-language fixtures not found");

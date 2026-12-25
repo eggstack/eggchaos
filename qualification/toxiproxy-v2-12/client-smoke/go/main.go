@@ -1,5 +1,4 @@
-// Command gosmoke exercises the eggchaos Toxiproxy compatibility surface
-// with the pinned toxiproxy/v2 Go client (v2.12.0).
+// Command gosmoke exercises the Toxiproxy compatibility surface with the v2.12.0 Go client.
 //
 // Usage: go run . http://127.0.0.1:8474
 package main

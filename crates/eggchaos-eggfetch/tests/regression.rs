@@ -1,9 +1,4 @@
-//! Expanded Eggfetch regression matrix (M013 WP4).
-//!
-//! Each test drives real HTTP through [`ChaosDialer`] physical streams:
-//! H1 keep-alive with live policy updates, HTTPS trust/rejection, H2
-//! concurrency, blackhole timeouts, mid-response termination, downstream
-//! shaping, idle-close redial, and dial error shape.
+//! HTTP regression tests for [`ChaosDialer`] physical streams.
 
 use std::{num::NonZeroU64, sync::Arc, time::Duration};
 
@@ -20,23 +15,13 @@ use tokio::{
 const ROUND: Duration = Duration::from_secs(20);
 
 /// Install the ring-backed provider as the process default for TLS tests.
-///
-/// rustls 0.23.48 deprecates this provider because it has no post-quantum
-/// support. The workspace still selects `ring` as its TLS backend
-/// (`rustls = { version = "0.23", features = ["ring"] }`), so these tests keep
-/// exercising that stack; moving to a post-quantum-capable provider is a
-/// separate decision, not part of a dependency refresh.
 #[allow(deprecated)]
 fn install_tls_provider() {
     let provider = rustls::crypto::ring::default_provider();
     let _ = provider.install_default();
 }
 
-/// Start a server config builder with the workspace's ring provider.
-///
-/// rustls 0.23.49 deprecates `ServerConfig::builder()` in favour of
-/// `builder_with_provider()`; the workspace still selects `ring` (see
-/// `install_tls_provider`), so pass that provider explicitly.
+/// Start a server config builder with the ring provider.
 #[allow(deprecated)]
 fn server_config_builder() -> rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVersions> {
     rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
@@ -126,8 +111,7 @@ async fn h1_keepalive_survives_live_policy_update() {
     let url = format!("http://127.0.0.1:{}/", addr.port());
     let mut first = client.get(&url).unwrap().send().await.unwrap();
     assert_eq!(first.bytes().await.unwrap().as_ref(), b"hello");
-    // Live update on the pooled connection's policy: traffic keeps flowing,
-    // now shaped by the new generation.
+    // The pooled stream observes the new policy without reconnecting.
     dialer
         .publish_downstream(downstream_plan(FaultKind::Latency(
             eggchaos_core::LatencyConfig {
@@ -223,7 +207,6 @@ async fn https_invalid_certificate_is_rejected() {
             let _ = acceptor.accept(stream).await;
         }
     });
-    // Default trust (no added CA, no danger flag): self-signed must fail.
     let client = eggfetch_core::Client::builder()
         .dialer(ChaosDialer::new(13, "tls-reject"))
         .build();
@@ -323,9 +306,6 @@ async fn blackhole_response_blocks_without_hanging_the_client() {
         downstream_plan(FaultKind::Blackhole(BlackholeConfig { close_after: None })),
     );
     let client = eggfetch_core::Client::builder().dialer(dialer).build();
-    // The indefinite blackhole discards the response: nothing completes
-    // within the window, and the client is free (not hung) once the round
-    // is abandoned.
     let outcome = timeout(
         Duration::from_secs(2),
         client
@@ -359,8 +339,6 @@ async fn mid_response_termination_is_an_error_not_truncation() {
     )
     .await
     .unwrap();
-    // Either the send or the body read must fail: a 50-byte prefix of a
-    // 200-byte body must never surface as a successful response.
     match outcome {
         Err(_) => {}
         Ok(mut response) => {
@@ -432,7 +410,6 @@ async fn server_closed_idle_connection_redials() {
 
 #[tokio::test]
 async fn refused_dial_reports_shaped_error() {
-    // Bind then drop a listener to obtain a certainly-closed port.
     let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap()

@@ -1,28 +1,8 @@
 #!/usr/bin/env python3
-"""M067 structural guard: hosted required-status-check contract.
+"""Check that CI produces every required status context.
 
-The main-protection ruleset requires sixteen status contexts. This guard
-records that contract in .github/required-checks.json -- the in-tree
-projection of the live ruleset, which is owner-side configuration a hosted
-job cannot read -- and proves the owned workflows still produce every
-recorded context.
-
-Two invariants:
-
-1. Context producibility. Each recorded context is derived from the job
-   that produces it by expanding the job's strategy.matrix in declaration
-   order, exactly as GitHub renders the context name. A job that disappears,
-   or a matrix value that changes the rendered name, fails closed.
-2. Single qualifying run. A workflow that triggers on both push and
-   pull_request must scope push, otherwise every branch produces a second
-   full run that feeds no required context. ci.yml must push only to main,
-   and it must carry concurrency control that cancels a superseded run on
-   the same ref.
-
-Stdlib only: no YAML dependency, no network. Usage:
-
-  python3 scripts/check_ci_required_checks.py --check    # real tree
-  python3 scripts/check_ci_required_checks.py --fixture  # inline self-test
+Usage:
+    python3 scripts/check_ci_required_checks.py [--check|--fixture]
 """
 
 import json

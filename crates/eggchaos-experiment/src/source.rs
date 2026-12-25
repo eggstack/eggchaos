@@ -1,9 +1,5 @@
-//! Scenario v2 source language.
-//!
-//! The source model is a piecewise-constant fault schedule with named,
-//! sequential phases of explicit duration and finite repetition of a
-//! bounded phase group. It compiles to a flat `CompiledScenarioV2` event
-//! tape with absolute, monotonic offsets and stable per-event indices.
+//! Scenario v2 source language for bounded, sequential fault schedules.
+//! Compilation expands phases into an ordered event tape with absolute offsets.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +7,7 @@ use crate::ScenarioAction;
 
 use super::error::ScheduleError;
 
-/// Maximum compiled-event count. Matches the existing v1 ceiling.
+/// Maximum number of compiled events.
 pub const MAX_COMPILED_EVENTS: usize = 1024;
 /// Maximum number of top-level phases or repeat-block phases.
 pub const MAX_PHASES: usize = 256;
@@ -25,18 +21,13 @@ pub const MAX_PHASE_NAME_BYTES: usize = 128;
 /// Schedule schema version. Anything else is rejected by `compile_schedule`.
 pub const SCHEDULE_SCHEMA_VERSION: u32 = 2;
 
-/// Isolation mode for a v2 run.
-///
-/// `Strict` snapshots initial directional state and refuses to silently
-/// incorporate or overwrite an external mutation. `Live` retains the v1
-/// interactive rule: each event builds from the currently live plan at
-/// fire time and uses an expected-generation guard for publication.
+/// Controls how schedule events handle external policy changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum IsolationPolicyV2 {
-    /// Per-resource expected-generation ownership; fail on external conflict.
+    /// Fail if a resource changes after its initial snapshot.
     Strict,
-    /// V1-style interactive current-state-at-fire-time model.
+    /// Base each event on the plan current at firing time.
     Live,
 }
 
@@ -62,12 +53,8 @@ impl Default for CleanupPolicyV2 {
     }
 }
 
-/// One named sequential phase of the schedule.
-///
-/// The phase applies its `actions` at the phase start in source order,
-/// then advances the schedule cursor by `duration_ns`. Zero-duration
-/// phases are allowed; their actions keep their source order in compiled
-/// indices.
+/// Named sequential phase whose actions run at its start.
+/// Zero-duration phases preserve source order in compiled event indices.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchedulePhaseV2 {
@@ -94,12 +81,8 @@ pub struct ScheduleRepeatV2 {
     pub phases: Vec<SchedulePhaseV2>,
 }
 
-/// `ScenarioScheduleV2` source document.
-///
-/// The schema version is the literal `2` (compared exactly) and the
-/// runtime must reject any other value. All randomness derives from
-/// `(seed, execution_key, schedule_fingerprint, compiled_event_index)`;
-/// the daemon run id never participates in v2 derivation.
+/// Scenario v2 source document.
+/// Randomness derives from the seed, execution key, fingerprint, and event index.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScenarioScheduleV2 {
@@ -125,11 +108,7 @@ pub struct ScenarioScheduleV2 {
 }
 
 impl ScenarioScheduleV2 {
-    /// Reject obvious source-level structural errors before expansion.
-    ///
-    /// This is intentionally a pure, infallible-shape validation; the actual
-    /// action validation (plan legality) still belongs in the compiler because
-    /// that authority is shared with the runtime.
+    /// Validate structural bounds before compilation.
     pub fn check_structure(&self) -> Result<(), ScheduleError> {
         if self.version != SCHEDULE_SCHEMA_VERSION {
             return Err(ScheduleError::UnsupportedVersion(self.version));
@@ -149,63 +128,35 @@ impl ScenarioScheduleV2 {
                 });
             }
         }
-        let mut any_top_action = false;
         for phase in &self.phases {
-            if phase.actions.is_empty() {
-                return Err(ScheduleError::EmptyPhase);
-            }
-            if phase.actions.len() > MAX_PHASE_ACTIONS {
-                return Err(ScheduleError::TooManyPhaseActions {
-                    got: phase.actions.len(),
-                });
-            }
-            if matches!(&phase.name, Some(name) if name.is_empty() || name.len() > MAX_PHASE_NAME_BYTES)
-            {
-                return Err(ScheduleError::InvalidPhaseName);
-            }
-            any_top_action = true;
+            validate_phase_bounds(phase)?;
         }
-        let mut any_repeat_action = false;
         if let Some(repeat) = &self.repeat {
             if repeat.phases.is_empty() {
                 return Err(ScheduleError::EmptySchedule);
             }
             for phase in &repeat.phases {
-                if phase.actions.is_empty() {
-                    return Err(ScheduleError::EmptyPhase);
-                }
-                if phase.actions.len() > MAX_PHASE_ACTIONS {
-                    return Err(ScheduleError::TooManyPhaseActions {
-                        got: phase.actions.len(),
-                    });
-                }
-                if matches!(&phase.name, Some(name) if name.is_empty() || name.len() > MAX_PHASE_NAME_BYTES)
-                {
-                    return Err(ScheduleError::InvalidPhaseName);
-                }
-                any_repeat_action = true;
+                validate_phase_bounds(phase)?;
             }
         }
-        if !any_top_action && !any_repeat_action {
+        if self.phases.is_empty() && self.repeat.is_none() {
             return Err(ScheduleError::EmptySchedule);
         }
         Ok(())
     }
+}
 
-    /// All phases, flattened across the top-level list and the optional
-    /// repeat block. Phase identity in the compiled tape is a small
-    /// two-bit enum (Top / Repeat{iteration}) so phase names and indices
-    /// remain unambiguous.
-    pub(crate) fn flattened_phases(&self) -> Vec<SchedulePhaseV2> {
-        let mut out = Vec::with_capacity(self.phases.len());
-        out.extend(self.phases.iter().cloned());
-        if let Some(repeat) = &self.repeat {
-            for _ in 0..repeat.count {
-                for phase in &repeat.phases {
-                    out.push(phase.clone());
-                }
-            }
-        }
-        out
+fn validate_phase_bounds(phase: &SchedulePhaseV2) -> Result<(), ScheduleError> {
+    if phase.actions.is_empty() {
+        return Err(ScheduleError::EmptyPhase);
     }
+    if phase.actions.len() > MAX_PHASE_ACTIONS {
+        return Err(ScheduleError::TooManyPhaseActions {
+            got: phase.actions.len(),
+        });
+    }
+    if matches!(&phase.name, Some(name) if name.is_empty() || name.len() > MAX_PHASE_NAME_BYTES) {
+        return Err(ScheduleError::InvalidPhaseName);
+    }
+    Ok(())
 }

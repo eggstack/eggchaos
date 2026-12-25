@@ -13,9 +13,6 @@ def _omit_none(payload: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in payload.items() if value is not None}
 
 
-# ---------------------------------------------------------------- stream faults
-
-
 @dataclass
 class LatencyFault:
     type: str = "latency"
@@ -108,12 +105,9 @@ class DisconnectFault:
 
 @dataclass
 class StreamLossFault:
-    """Deterministic userspace stream-chunk loss (ADR 007 / M037).
+    """Deterministic userspace stream-chunk loss, not IP/TCP packet loss.
 
-    Loss is decided in fixed 32 KiB logical chunks keyed to the absolute
-    accepted stream offset, so identical byte streams decide identically
-    under any caller write fragmentation. This is userspace stream-chunk
-    loss, not IP/TCP packet loss.
+    Chunk decisions use absolute stream offsets, independent of write fragmentation.
     """
 
     type: str = "stream-loss"
@@ -159,9 +153,6 @@ def stream_fault_from_dict(data: dict[str, Any]) -> StreamFaultKind:
         raise EggchaosContractError(f"unknown stream fault type: {tag!r}")
     accepted = {f for f in cls.__dataclass_fields__ if f != "type"}
     return cls(**{key: data[key] for key in accepted if key in data})
-
-
-# --------------------------------------------------------------- datagram faults
 
 
 @dataclass
@@ -252,9 +243,6 @@ def datagram_fault_from_dict(data: dict[str, Any]) -> DatagramFaultKind:
         raise EggchaosContractError(f"unknown datagram fault type: {tag!r}")
     accepted = {f for f in cls.__dataclass_fields__ if f != "type"}
     return cls(**{key: data[key] for key in accepted if key in data})
-
-
-# ------------------------------------------------------------------- resources
 
 
 @dataclass

@@ -1,7 +1,4 @@
-//! Scenario V2 wire DTO compatibility surface.
-//!
-//! The DTO authority lives in `eggchaos-protocol`; this module only
-//! re-exports it so existing `eggchaos_server::*` imports keep compiling.
+//! Scenario V2 wire DTO compatibility re-exports.
 
 pub use eggchaos_protocol::{
     phase_identity_string, to_canonical_json, ScenarioActionDto, ScenarioPhaseV2Dto,

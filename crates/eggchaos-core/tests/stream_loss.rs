@@ -1,12 +1,4 @@
-//! M036 deterministic stream-loss corpus: golden vectors, fragmentation
-//! equivalence, burst correlation, multi-fault composition, existing-fault
-//! interaction, bounds/ownership, generation replacement, and evidence
-//! reconciliation.
-//!
-//! Stream loss is userspace logical-chunk loss, not IP/TCP packet loss. Every
-//! test below keys decisions to the absolute accepted stream offset in fixed
-//! 32 KiB grains; no test may depend on caller write fragmentation, Tokio
-//! scheduling, wall time, or process-global RNG.
+//! Deterministic userspace stream-loss tests for chunk decisions and evidence.
 
 use std::{
     collections::HashMap,
@@ -24,7 +16,6 @@ use eggchaos_core::{
 use proptest::prelude::*;
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-// M059: the 32 KiB grain constant fits every supported `usize`, so truncation is exact.
 #[allow(clippy::cast_possible_truncation)]
 const GRAIN: usize = STREAM_LOSS_GRAIN_BYTES as usize;
 const SEED: u64 = 7;
@@ -61,7 +52,6 @@ fn engine(plan: FaultPlan) -> DirectionEngine {
 
 /// Input where chunk `i` is filled with byte `i`: forwarded content then
 /// records exactly which logical chunks survived.
-// M059: chunk indices are asserted below 256, so the marker-byte cast is exact.
 #[allow(clippy::cast_possible_truncation)]
 fn chunked_input(chunks: usize) -> Vec<u8> {
     assert!(chunks <= 256, "chunk marker bytes must stay unique");
@@ -132,16 +122,11 @@ fn assert_accounting(summary: &eggchaos_core::DirectionSummary) {
     );
 }
 
-// ---------------------------------------------------------------------------
-// WP1: frozen types, constants, validation
-// ---------------------------------------------------------------------------
-
 #[test]
 fn stream_loss_names_and_grain_are_frozen() {
     assert_eq!(STREAM_LOSS_GRAIN_BYTES, 32 * 1024);
     assert_eq!(GRAIN, 32768);
     assert_eq!(STREAM_LOSS_TYPE_NAME, "stream-loss");
-    // The seven-slot legacy contract is untouched.
     assert_eq!(FAULT_TYPE_NAMES.len(), 7);
     assert_eq!(
         FAULT_TYPE_NAMES,
@@ -172,10 +157,6 @@ fn stream_loss_validation_rejects_out_of_range_probabilities() {
     assert!(Probability::new(f64::INFINITY).is_err());
     assert!(Probability::new(-0.25).is_err());
     assert!(Probability::new(1.25).is_err());
-    // M049: deserialized `Probability` values now route through
-    // `Probability::new`, so an out-of-range scalar is rejected at
-    // deserialization time rather than only at `validate()`. The plan
-    // validation authority still re-checks defensive bounds.
     let invalid = serde_json::json!({
         "faults": [{
             "id": "loss",
@@ -185,9 +166,6 @@ fn stream_loss_validation_rejects_out_of_range_probabilities() {
     });
     let err = serde_json::from_value::<FaultPlan>(invalid).unwrap_err();
     assert!(err.to_string().contains("finite"), "got {err}");
-    // A stream-loss probability out of [0, 1] that still passes scalar
-    // deserialization (e.g. via a hand-built `FaultSpec` that bypasses the
-    // constructor) is still caught by `FaultPlan::validate`.
     let hand_built = FaultPlan::new(vec![loss("ok", 0.0, 1.0)]).unwrap();
     assert!(hand_built.validate().is_ok());
 }
@@ -199,10 +177,6 @@ fn stream_loss_json_round_trip_is_exact() {
     let decoded: FaultPlan = serde_json::from_value(value).unwrap();
     assert_eq!(decoded, plan);
 }
-
-// ---------------------------------------------------------------------------
-// Edge cases: rate 0 preserves, rate 1 discards without retaining payload
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn loss_rate_zero_preserves_every_byte() {
@@ -244,10 +218,6 @@ async fn loss_rate_one_discards_everything_without_retaining_payload() {
     assert_eq!(summary.activations, [0; 7]);
     assert_accounting(&summary);
 }
-
-// ---------------------------------------------------------------------------
-// Grain boundaries and fragmentation independence
-// ---------------------------------------------------------------------------
 
 #[test]
 fn fixed_grain_boundary_cases_classify_exactly() {
@@ -357,12 +327,7 @@ proptest! {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Burst correlation
-// ---------------------------------------------------------------------------
-
 /// Probe which of the first two chunks survive for a seed/config pair.
-// M059: chunk indices are 0..2, so the marker-byte cast is exact.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 async fn probe_two_chunks(seed: u64, rate: f64, correlation: f64) -> Vec<bool> {
     let outcome = run_traffic(
@@ -436,10 +401,6 @@ async fn correlation_one_sticks_bursts_as_a_suffix() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Connection-level activation and RNG isolation
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn connection_probability_zero_never_activates_and_one_always_does() {
     let input = chunked_input(2);
@@ -506,10 +467,6 @@ async fn unrelated_fault_addition_does_not_perturb_loss_decisions() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Multiple stream-loss faults: frozen union composition
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn two_loss_faults_compose_by_union_without_double_counting() {
     let input = chunked_input(4);
@@ -540,10 +497,6 @@ async fn two_loss_faults_compose_by_union_without_double_counting() {
     assert_eq!(both.summary.stream_loss_chunks_evaluated, 4);
     assert_accounting(&both.summary);
 }
-
-// ---------------------------------------------------------------------------
-// Composition with every existing fault family
-// ---------------------------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
 async fn loss_plus_latency_delays_only_survivors() {
@@ -707,7 +660,6 @@ async fn loss_plus_limit_counts_discards_toward_exact_termination() {
 }
 
 #[tokio::test]
-// M059: the limit is one grain plus 100 bytes, far below `usize::MAX` on every target.
 #[allow(clippy::cast_possible_truncation)]
 async fn loss_inside_limit_boundary_preserves_exact_prefix() {
     // Find a seed whose first chunk drops and second preserves, then set the
@@ -852,12 +804,7 @@ async fn loss_plus_slow_close_delays_shutdown_only() {
     shutdown.await.unwrap();
 }
 
-// ---------------------------------------------------------------------------
-// Flush, shutdown, saturation, generation replacement
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
-// M059: at most a handful of chunks are dropped, so the count cast is exact.
 #[allow(clippy::cast_possible_truncation)]
 async fn flush_after_mixed_traffic_delivers_every_survivor() {
     let outcome = run_traffic(
@@ -1006,10 +953,6 @@ async fn generation_replacement_drains_survivors_and_restarts_loss_state() {
     assert_accounting(&wrapped.summary());
 }
 
-// ---------------------------------------------------------------------------
-// Golden vectors and evidence compatibility
-// ---------------------------------------------------------------------------
-
 #[test]
 fn stream_loss_chunk_seed_helper_is_stable() {
     let first = eggchaos_core::derive_stream_loss_seed(
@@ -1062,11 +1005,9 @@ fn stream_loss_chunk_seed_helper_is_stable() {
             &FaultId::new("loss").unwrap()
         )
     );
-    // Existing golden vectors are unchanged (rng.rs suite covers them).
 }
 
 #[tokio::test]
-// M059: three chunks are evaluated, so the dropped-count cast is exact.
 #[allow(clippy::cast_possible_truncation)]
 async fn golden_mixed_loss_trace_is_pinned() {
     // Canonical mixed trace: 3 chunks at rate 0.3 / correlation 0.2 under

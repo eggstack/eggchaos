@@ -1,4 +1,4 @@
-//! Staging-only local qualification supplied to the adapter's integration tests.
+//! Adapter qualification tests for TLS and PQC behavior.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -92,7 +92,7 @@ async fn cancelled_tls_body_releases_physical_http1_connection() {
                 head.push(stream.read_u8().await.unwrap());
             }
             assert!(head.starts_with(b"GET / HTTP/1.1\r\n"));
-            // Successful response head but intentionally unfinished local body.
+            // Leave the response body incomplete to exercise cancellation.
             stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\na").await.unwrap();
             stream.flush().await.unwrap();
             let closed = tokio::time::timeout(Duration::from_secs(8), stream.read_u8()).await
@@ -114,7 +114,7 @@ async fn cancelled_tls_body_releases_physical_http1_connection() {
         drop(response);
         peer.await.unwrap();
         assert_eq!(observer.len(), 1);
-        // Independently prove a fresh strictly verified connection remains usable.
+        // Confirm a separate connection succeeds after cancellation.
         get(Some(PqcPolicy::RequireHybrid), false, Some(NamedGroup::X25519MLKEM768)).await;
     }).await.unwrap();
 }

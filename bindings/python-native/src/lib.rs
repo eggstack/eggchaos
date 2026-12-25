@@ -1,20 +1,7 @@
-//! PyO3 native embedding pilot: managed `Service` over `eggchaos-embed`.
+//! PyO3 native embedding layer for `eggchaos-embed`.
 //!
-//! # FFI safety note
-//!
-//! The workspace forbids handwritten `unsafe` in all normal Rust crates,
-//! and this binding crate holds the same bar for handwritten code: the
-//! crate root denies `unsafe_code`, the PyO3 macro-facing layer
-//! (`bridge`: `#[pyclass]`/`#[pymethods]`/`create_exception!`
-//! expansions, which are framework-owned FFI glue containing `unsafe`)
-//! carries a module-scoped allowance, and every ordinary implementation
-//! module (`convert`: pure conversion, validation, and lifecycle
-//! helpers) denies `unsafe_code` so the compiler enforces it as
-//! unsafe-free. There is no handwritten `unsafe` anywhere in this crate
-//! (audited by `check_python_native.sh`: the handwritten-unsafe grep
-//! must be empty, no crate-level `allow(unsafe_code)` may exist, and
-//! the safe modules must keep their `deny(unsafe_code)`). Any future
-//! handwritten `unsafe` stops the milestone and requires a new ADR.
+//! Macro-generated FFI glue is the only allowed `unsafe`; handwritten
+//! `unsafe` remains denied.
 #![deny(unsafe_code)]
 
 use pyo3::prelude::*;
@@ -29,9 +16,7 @@ use bridge::{
 };
 
 /// Native in-process eggchaos service for Python test harnesses.
-// M059: `#[pymodule]` expands to framework-owned FFI glue containing
-// `unsafe`; this item-scoped allowance covers exactly that generated
-// code while the crate root keeps denying handwritten `unsafe`.
+// The macro-generated FFI glue is the only item allowed to contain `unsafe`.
 #[allow(unsafe_code)]
 #[pymodule]
 fn eggchaos_native(module: &Bound<'_, PyModule>) -> PyResult<()> {

@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
-"""M059 structural guard: workspace lint inheritance.
+"""Check that workspace members inherit the root lint policy.
 
-Every ordinary workspace member must opt into the root lint policy
-with `[lints] workspace = true` (Cargo workspace lints are opt-in per
-package; assuming implicit inheritance is a documented common error).
-Enumerates members from the root `[workspace] members` table so a
-future ordinary member that omits the stanza fails this check.
-
-Stdlib only. Usage:
-  python3 scripts/check_lint_inheritance.py --check    # real tree
-  python3 scripts/check_lint_inheritance.py --fixture  # inline self-test
+Usage:
+    python3 scripts/check_lint_inheritance.py [--check|--fixture]
 """
 
 import re

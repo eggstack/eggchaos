@@ -1,15 +1,5 @@
-//! Shared Scenario V2 schedule driver over [`crate::PolicyTarget`].
-//!
-//! This driver is the single schedule-execution authority used by both
-//! the standalone server (through its `ControlState` adapter) and
-//! embedded harnesses (through [`crate::StreamPolicyTarget`] or other
-//! consumer-neutral targets). Strict/live ownership, absolute
-//! `epoch + offset` deadlines, generation-guarded cleanup, and
-//! fail-fast cancellation behave identically on every target.
-//!
-//! The driver never touches sockets, wall clocks, or payload bytes. It
-//! holds no target lock across schedule sleeps: each target call locks
-//! only for its own snapshot or publication step.
+//! Shared Scenario v2 schedule driver over [`crate::PolicyTarget`].
+//! Uses absolute deadlines and generation-guarded publication and cleanup.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -29,12 +19,7 @@ use crate::target::{
 };
 use crate::ScenarioAction;
 
-/// Async receiver for per-event evidence.
-///
-/// The driver calls `record` once per successfully applied event, in
-/// compiled order, so partial progress stays visible on failure or
-/// cancellation. The server appends to its run record; embedded
-/// harnesses collect into a caller-owned vector.
+/// Receives evidence for each successfully applied event in compiled order.
 pub trait EventSink: Send + 'static {
     /// Record one applied event.
     fn record(
@@ -43,7 +28,7 @@ pub trait EventSink: Send + 'static {
     ) -> impl std::future::Future<Output = ()> + Send;
 }
 
-/// Trivial sink collecting events into a caller-owned vector.
+/// Event sink that appends to a caller-owned vector.
 impl EventSink for Vec<ScheduleEventResult> {
     async fn record(&mut self, event: ScheduleEventResult) {
         self.push(event);
@@ -74,11 +59,7 @@ pub struct DriveOutcome {
     pub applied: usize,
 }
 
-/// Snapshot the initial state for every resource the schedule touches.
-///
-/// Runs during preparation, before the epoch is captured and before any
-/// event publishes. A missing resource or an unsupported transport
-/// fails preparation with no side effects.
+/// Snapshot every touched resource before the schedule starts.
 pub async fn prepare_initial<T: PolicyTarget>(
     target: &T,
     compiled: &CompiledScenarioV2,
@@ -119,14 +100,8 @@ pub async fn prepare_initial<T: PolicyTarget>(
     Ok(owned)
 }
 
-/// Drive one compiled schedule to completion, cancellation, or
-/// fail-fast failure.
-///
-/// `epoch` is the shared monotonic experiment epoch; every deadline is
-/// `epoch + compiled_offset` so event-application latency never
-/// accumulates into later deadlines. Already-due deadlines skip the
-/// sleep. Cancellation wakes promptly from sleeps and runs the
-/// selected cleanup.
+/// Drive a schedule using absolute deadlines from `epoch`.
+/// Cancellation runs the selected cleanup.
 #[allow(clippy::too_many_arguments)]
 pub async fn drive<T: PolicyTarget, S: EventSink>(
     target: &T,
@@ -142,10 +117,7 @@ pub async fn drive<T: PolicyTarget, S: EventSink>(
     let mut applied = 0usize;
 
     for event in &compiled.events {
-        // Check cancellation before the deadline wait: an already-due
-        // (e.g. 0-offset) event must not publish when cancellation won
-        // before the run started. The wait below still wakes promptly
-        // for cancellation that arrives mid-sleep.
+        // Cancellation must win before an already-due event is published.
         if token.is_cancelled() {
             cancelled = true;
             break;
@@ -192,21 +164,14 @@ pub async fn drive<T: PolicyTarget, S: EventSink>(
     }
 }
 
-/// Wait until `epoch + offset_ns` or cancellation wins.
-///
-/// Already-due deadlines (`now >= deadline`) skip the sleep so drift
-/// never accumulates. The epoch/deadline sum uses `checked_add`: a
-/// `u64` offset near the representation limit cannot overflow the
-/// monotonic clock into a panic. An unrepresentable deadline waits
-/// (pending) until cancellation, which is the only prompt exit from
-/// such a wait.
+/// Wait until the absolute deadline or cancellation.
+/// Unrepresentable deadlines remain pending until cancellation.
 async fn wait_for_deadline(
     token: &CancellationToken,
     epoch: Instant,
     offset_ns: u64,
 ) -> Result<(), ()> {
     let Some(deadline) = epoch.checked_add(Duration::from_nanos(offset_ns)) else {
-        // Unrepresentable deadline: pend until cancellation wins.
         token.cancelled().await;
         return Err(());
     };
@@ -220,10 +185,6 @@ async fn wait_for_deadline(
     }
 }
 
-// M059: `apply_event` is a single match over the four scenario actions with
-// shared evidence plumbing; splitting it would fork the deterministic
-// generation/evidence contract. Elapsed-ns clamping via `min(u64::MAX) as u64`
-// preserves exact saturating semantics.
 #[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
 #[allow(clippy::too_many_arguments)]
 async fn apply_event<T: PolicyTarget, S: EventSink>(
@@ -474,10 +435,7 @@ async fn directional_gens<T: PolicyTarget>(
 ) -> Result<(u64, u64), TargetError> {
     let sibling = ScheduleResource {
         proxy: resource.proxy.clone(),
-        direction: match resource.direction {
-            Direction::Upstream => Direction::Downstream,
-            Direction::Downstream => Direction::Upstream,
-        },
+        direction: resource.direction.opposite(),
         transport: resource.transport,
     };
     let other = target.current_generation(&sibling).await?;

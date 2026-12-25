@@ -1,5 +1,4 @@
-//! Facade lifecycle/control tests plus protocol-equivalence conformance
-//! against the HTTP admin path.
+//! Lifecycle and HTTP conformance tests for the embedding facade.
 
 use eggchaos_embed::{EmbedOptions, EmbeddedService};
 use eggchaos_protocol::{
@@ -36,8 +35,6 @@ fn drop_without_close_still_shuts_down() {
         view.bound_addr.unwrap()
     };
     let _ = bound;
-    // A fresh service must be able to start again; the dropped service's
-    // runtime was released with it (no detached listener ownership).
     let service = EmbeddedService::start(EmbedOptions::default()).unwrap();
     service.shutdown();
 }
@@ -75,8 +72,6 @@ fn concurrent_calls_from_multiple_threads_are_safe() {
 }
 
 #[test]
-// M059: probability round-trips use exact DTO values, so strict float
-// equality preserves exact wire semantics.
 #[allow(clippy::float_cmp)]
 fn stream_proxy_and_fault_crud_round_trip() {
     let service = EmbeddedService::start(EmbedOptions::default()).unwrap();
@@ -109,7 +104,6 @@ fn stream_proxy_and_fault_crud_round_trip() {
         )
         .unwrap();
     assert_eq!(updated.probability, 0.25);
-    // Empty patch is rejected like the HTTP path.
     assert!(service
         .patch_fault(
             "web",
@@ -148,8 +142,6 @@ fn invalid_config_and_missing_resources_map_to_categories() {
 }
 
 #[test]
-// M059: probability round-trips use exact DTO values, so strict float
-// equality preserves exact wire semantics.
 #[allow(clippy::float_cmp)]
 fn datagram_proxy_and_fault_crud_round_trip() {
     let service = EmbeddedService::start(EmbedOptions::default()).unwrap();
@@ -166,7 +158,6 @@ fn datagram_proxy_and_fault_crud_round_trip() {
     let (direction, fault, _) = service.add_datagram_fault("dns", upsert).unwrap();
     assert_eq!(direction, eggchaos_core::Direction::Upstream);
     assert_eq!(fault.id, "loss");
-    // Duplicate across directions is a conflict, matching HTTP semantics.
     let dupe: DatagramFaultUpsertV1 = serde_json::from_value(serde_json::json!({
         "direction": "downstream", "id": "loss", "probability": 1.0, "kind": {"type": "loss"}
     }))
@@ -265,8 +256,6 @@ fn facade_and_http_admin_agree_on_protocol_views() {
             .unwrap();
         let http_proxy: serde_json::Value =
             serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
-        // Bound addresses differ (facade and HTTP share one service here,
-        // so they must be identical).
         assert_eq!(http_proxy, facade_proxy);
         let mut response = client
             .get(&format!("{base}/v1/proxies/web/faults/lag"))
@@ -297,9 +286,6 @@ fn datagram_upsert(direction: &str, id: &str, probability: f64) -> DatagramFault
 /// Both surfaces delegate to one `ControlState` authority, so any
 /// reintroduced semantic split fails here.
 #[test]
-// M059: conformance fixture must stay in one test to share the service and
-// admin; splitting would fork the cross-surface assertions. Probability
-// round-trips use exact DTO values, so strict float equality is exact.
 #[allow(clippy::too_many_lines, clippy::float_cmp)]
 fn datagram_facade_and_http_admin_agree_on_mutation_and_conflicts() {
     let service = EmbeddedService::start(EmbedOptions::default()).unwrap();
@@ -328,7 +314,6 @@ fn datagram_facade_and_http_admin_agree_on_mutation_and_conflicts() {
         (admin, base)
     });
 
-    // 1. Datagram proxy creation view agrees.
     runtime.block_on(async {
         let client = eggfetch_core::Client::builder().build();
         let mut response = client
@@ -343,14 +328,12 @@ fn datagram_facade_and_http_admin_agree_on_mutation_and_conflicts() {
         assert_eq!(http_view, serde_json::to_value(&embed_view).unwrap());
     });
 
-    // 2. Add an upstream fault through embed.
     let (direction, fault, _) = service
         .add_datagram_fault("dconf", datagram_upsert("upstream", "lag", 1.0))
         .unwrap();
     assert_eq!(direction, eggchaos_core::Direction::Upstream);
     let facade_fault = serde_json::to_value(&fault).unwrap();
 
-    // 3-4. Get-by-path and directional list agree across surfaces.
     // NOTE: embed calls must stay outside `block_on` (the facade owns a
     // private runtime and cannot block from inside another runtime).
     let http_list = runtime.block_on(async {
@@ -393,8 +376,6 @@ fn datagram_facade_and_http_admin_agree_on_mutation_and_conflicts() {
         serde_json::to_value(&embed_downstream).unwrap()
     );
 
-    // 5-6. Duplicate conflicts agree: same-direction and cross-direction
-    // adds are conflicts on both surfaces.
     assert!(matches!(
         service.add_datagram_fault("dconf", datagram_upsert("upstream", "lag", 0.5)),
         Err(eggchaos_embed::EmbedError::Conflict(_))
@@ -421,7 +402,6 @@ fn datagram_facade_and_http_admin_agree_on_mutation_and_conflicts() {
         }
     });
 
-    // 7. Patch through HTTP is visible through embed.
     runtime.block_on(async {
         let client = eggfetch_core::Client::builder().build();
         let mut response = client
@@ -440,7 +420,6 @@ fn datagram_facade_and_http_admin_agree_on_mutation_and_conflicts() {
     let (_, got) = service.get_datagram_fault("dconf", "lag").unwrap();
     assert_eq!(got.probability, 0.5);
 
-    // 8. Patch through embed is visible through HTTP.
     let (_, updated, _) = service
         .patch_datagram_fault(
             "dconf",
@@ -463,7 +442,6 @@ fn datagram_facade_and_http_admin_agree_on_mutation_and_conflicts() {
         assert_eq!(http_got["fault"]["probability"], 0.25);
     });
 
-    // 9. Empty patches are rejected on both surfaces.
     let empty: DatagramFaultPatchV1 = serde_json::from_value(serde_json::json!({})).unwrap();
     assert!(matches!(
         service.patch_datagram_fault("dconf", "lag", empty),
@@ -482,7 +460,6 @@ fn datagram_facade_and_http_admin_agree_on_mutation_and_conflicts() {
         assert_eq!(response.status(), 400);
     });
 
-    // 10. Delete through HTTP is a not-found on both surfaces after.
     runtime.block_on(async {
         let client = eggfetch_core::Client::builder().build();
         let mut response = client
@@ -512,7 +489,6 @@ fn datagram_facade_and_http_admin_agree_on_mutation_and_conflicts() {
         Err(eggchaos_embed::EmbedError::NotFound(_))
     ));
 
-    // 11. Proxy delete cleans up on both surfaces.
     service.delete_datagram_proxy("dconf").unwrap();
     runtime.block_on(async {
         let client = eggfetch_core::Client::builder().build();

@@ -1,21 +1,4 @@
 #!/usr/bin/env sh
-# M041 regression: freeze the post-v2.12 fetcher stdout contract.
-#
-# Proves:
-# - default mode prints exactly one usable executable path;
-# - `--path-only` prints exactly one usable executable path;
-# - `--json` parses as JSON and contains the M041 oracle identity fields;
-# - default/path output contains no JSON prefix/suffix;
-# - JSON mode contains no extra stdout diagnostics;
-# - `--help` prints usage to stderr and exits 0;
-# - unknown flags are rejected with a diagnostic and exit code 2.
-#
-# The script's heavy build path requires an already-built oracle plus an
-# exact Go toolchain. This test only runs the full contract checks
-# when a real cached oracle already exists under the developer/system
-# TMPDIR; otherwise it runs the argument-parsing and pattern checks
-# and reports `partial:contract-only` so CI without an oracle still
-# observes the arg-parsing regressions.
 set -eu
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -26,23 +9,18 @@ fetcher="$script_dir/../fetch_toxiproxy_post_v2_12.sh"
 qualifier="$script_dir/../qualify_toxiproxy_post_v2_12.sh"
 [ -x "$qualifier" ] || fail "$qualifier is not executable"
 
-# 1. Static pattern checks on the shipped scripts.
 if ! grep -q 'fetch_toxiproxy_post_v2_12.sh --path-only' "$qualifier"; then
   fail "qualify_toxiproxy_post_v2_12.sh must use --path-only explicitly"
 fi
-# The script must still emit JSON metadata when --json is requested.
 if ! grep -q '"requested_toolchain"' "$fetcher"; then
   fail "fetcher must emit requested_toolchain in --json mode"
 fi
 if ! grep -q '"oracle_path"' "$fetcher"; then
   fail "fetcher must emit oracle_path in --json mode"
 fi
-# Contract documentation must remain in the script header.
 if ! grep -q "default (no flag)" "$fetcher"; then
   fail "fetcher stdout contract comment is missing"
 fi
-# M041 forbids a default of --json; the default must remain --path-only.
-# The old contract parsed `mode="${1:-}"` and fell through to `--json`.
 if grep -q 'mode="\${1:-}"' "$fetcher"; then
   fail "fetcher default mode parsing regressed (still uses old mode=\"\${1:-}\" pattern)"
 fi
@@ -50,8 +28,6 @@ if ! grep -q 'mode="--path-only"' "$fetcher"; then
   fail "fetcher must default to --path-only"
 fi
 
-# 2. Both fetchers stage privately, enforce HTTPS across redirects, and
-# install only after verifying the committed checksum.
 v212_fetcher="$script_dir/../fetch_toxiproxy_v2_12.sh"
 assert_hardened_fetcher() {
   script="$1"
@@ -98,7 +74,6 @@ grep -Fq "trap 'exit 143' TERM" "$qualifier" \
   || fail "qualifier must clean its temporary log on TERM"
 echo "pattern checks ok"
 
-# 2. --help prints usage to stderr and exits 0 (no oracle needed).
 set +e
 help_err="$("$fetcher" --help 2>&1 1>/dev/null)"
 help_rc=$?
@@ -110,7 +85,6 @@ case "$help_err" in
 esac
 echo "--help ok"
 
-# 3. Unknown flags are rejected with a diagnostic and exit code 2.
 set +e
 bogus_err="$("$fetcher" --bogus 2>&1 1>/dev/null)"
 bogus_rc=$?
@@ -125,7 +99,6 @@ case "$bogus_err" in
 esac
 echo "--bogus rejected ok"
 
-# 4. End-to-end stdout contract checks require a real cached oracle.
 real_root="${TMPDIR:-/tmp}/eggchaos-toxiproxy-post-v2-12-40f7fd31"
 real_oracle="$real_root/toxiproxy-server"
 if [ ! -x "$real_oracle" ]; then
@@ -134,14 +107,11 @@ if [ ! -x "$real_oracle" ]; then
   exit 0
 fi
 
-# Count substantive stdout lines: a heredoc preserves any embedded
-# newline, and `wc -l` reports newline-terminated lines. We use the
-# variable directly so the trailing newline (if any) is preserved.
+# Count lines before command substitution strips trailing newlines.
 count_lines() {
   printf '%s\n' "$1" | wc -l | tr -d ' '
 }
 
-# 4a. Default mode prints exactly one executable path.
 default_out="$("$fetcher" 2>/dev/null || true)"
 [ -n "$default_out" ] || fail "default mode produced no stdout"
 default_path="${default_out%$'\n'}"
@@ -155,7 +125,6 @@ default_linecount="$(count_lines "$default_out")"
 [ "$default_linecount" = "1" ] || fail "default mode produced $default_linecount lines, want 1"
 echo "default mode ok (path=$default_path)"
 
-# 4b. --path-only prints exactly one executable path.
 path_out="$("$fetcher" --path-only 2>/dev/null || true)"
 [ -n "$path_out" ] || fail "--path-only mode produced no stdout"
 path_path="${path_out%$'\n'}"
@@ -169,7 +138,6 @@ path_linecount="$(count_lines "$path_out")"
 [ "$path_linecount" = "1" ] || fail "--path-only mode produced $path_linecount lines, want 1"
 echo "--path-only mode ok (path=$path_path)"
 
-# 4c. --json parses as JSON with the M041 oracle identity fields.
 json_out="$("$fetcher" --json 2>/dev/null || true)"
 [ -n "$json_out" ] || fail "--json mode produced no stdout"
 json_linecount="$(count_lines "$json_out")"
@@ -189,7 +157,6 @@ assert obj["oracle_version"].startswith("toxiproxy-server version"), \
 '
 echo "--json mode ok (parsed, all required fields present)"
 
-# 4d. JSON mode must not emit any stderr diagnostics.
 json_stderr="$("$fetcher" --json 2>&1 1>/dev/null || true)"
 [ -z "$json_stderr" ] || fail "--json leaked diagnostics to stderr: $json_stderr"
 echo "--json stderr clean ok"

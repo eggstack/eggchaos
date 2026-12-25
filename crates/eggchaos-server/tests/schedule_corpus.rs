@@ -1,15 +1,4 @@
-//! M028 golden schedule corpus.
-//!
-//! Each committed fixture under `schedule_corpus/` freezes its
-//! canonical compiled representation, SHA-256 fingerprint, compiled
-//! indices/offsets, and v2 policy namespace vectors in
-//! `schedule_corpus/expected.json`. Any fingerprint change requires a
-//! compiler-semantics version bump plus a documented regen; the test
-//! fails loudly otherwise.
-//!
-//! To regenerate after an approved version bump only:
-//! `EGGCHAOS_CORPUS_DUMP=1 cargo test -p eggchaos-server --test
-//! schedule_corpus`, then review the diff before committing.
+//! Golden tests for compiled scenario schedule identities.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -133,7 +122,6 @@ fn golden_schedule_corpus_is_frozen() {
         assert_eq!(got.fingerprint.len(), 64);
     }
 
-    // Semantic relations the freeze must preserve.
     let fp = |name: &str| computed.get(name).unwrap().fingerprint.clone();
     assert_eq!(
         fp("minimal_stream"),
@@ -160,13 +148,10 @@ fn golden_schedule_corpus_is_frozen() {
         fp("minimal_datagram"),
         "action/transport in fingerprint"
     );
-    // Namespace vectors are run_id-independent by construction: the
-    // derivation takes no run_id, and the frozen vectors pin that.
     let ns = |name: &str| computed.get(name).unwrap().namespaces.clone();
     assert_ne!(ns("minimal_stream"), ns("seed_sensitivity"));
     let _ = hex_decode(&fp("minimal_stream"));
 
-    // TOML authoring form converges on the JSON fingerprint.
     let toml_text = std::fs::read_to_string(dir.join("minimal_stream.toml")).expect("toml fixture");
     let toml_source = ScenarioScheduleV2Toml::from_toml_str(&toml_text).expect("toml parses");
     let toml_compiled = compile_schedule(&toml_source).expect("toml compiles");
@@ -176,7 +161,6 @@ fn golden_schedule_corpus_is_frozen() {
         "JSON/TOML semantic equivalence"
     );
 
-    // Repeat expansion pins exact offsets and phases.
     assert_eq!(
         computed["repeat"].offsets,
         vec![0, 100, 300, 600, 800, 1100, 1300]
@@ -193,13 +177,11 @@ fn golden_schedule_corpus_is_frozen() {
             "repeat/3/1",
         ]
     );
-    // Equal-deadline order is source order.
     assert_eq!(computed["equal_deadline"].offsets, vec![0, 0, 0]);
 }
 
 #[test]
 fn corpus_bound_and_rejection_cases_hold() {
-    // Exactly 1024 events compiles; 1025 fails before run creation.
     let phase = |index: usize| {
         serde_json::json!({
             "duration_ns": 0,
@@ -211,8 +193,6 @@ fn corpus_bound_and_rejection_cases_hold() {
         })
     };
     let mut phases: Vec<serde_json::Value> = (0..256).map(phase).collect();
-    // 256 phases x 1 action = 256 events; add a repeat block to reach
-    // exactly 1024: 1 iteration x 256 phases x 3 actions.
     let repeat_phase = |index: usize| {
         serde_json::json!({
             "duration_ns": 0,
@@ -229,13 +209,11 @@ fn corpus_bound_and_rejection_cases_hold() {
         "phases": phases,
         "repeat": {"count": 1, "phases": (0..256).map(repeat_phase).collect::<Vec<_>>()}
     });
-    // 256 + 768 = 1024.
     let source =
         ScenarioScheduleV2Dto::from_json_str(&serde_json::to_string(&doc).unwrap()).unwrap();
     let compiled = compile_schedule(&source).expect("1024-event bound compiles");
     assert_eq!(compiled.events.len(), 1024);
 
-    // One more action tips over the ceiling.
     phases.push(phase(9999));
     let over = serde_json::json!({
         "version": 2, "seed": 1, "execution_key": 1,
@@ -249,12 +227,10 @@ fn corpus_bound_and_rejection_cases_hold() {
         "1025 events must fail"
     );
 
-    // Duration overflow fails.
     let overflow = r#"{"version":2,"seed":1,"execution_key":1,"phases":[{"duration_ns":18446744073709551615,"actions":[{"type":"set-plan","proxy":"p","direction":"downstream","faults":[{"id":"a","probability":1.0,"kind":{"type":"latency","delay_ns":1,"jitter_ns":0,"max_buffer_bytes":1024}}]}]},{"duration_ns":1,"actions":[{"type":"set-plan","proxy":"p","direction":"downstream","faults":[{"id":"b","probability":1.0,"kind":{"type":"latency","delay_ns":1,"jitter_ns":0,"max_buffer_bytes":1024}}]}]}]}"#;
     assert!(ScenarioScheduleV2Dto::from_json_str(overflow)
         .map_or(true, |source| compile_schedule(&source).is_err()));
 
-    // Malformed bodies fail bounded without panic.
     for bad in [
         r#"{"version":2,"seed":1}"#,
         r#"{"version":1,"seed":1,"execution_key":1,"phases":[]}"#,

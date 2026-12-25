@@ -6,10 +6,7 @@ use super::{
     TcpStream, TerminationInfo, TerminationRequest,
 };
 
-/// Remove exactly one connection record plus its cancellation token and
-/// live evidence. Returns the snapshot, token, and evidence when this
-/// caller won the removal; counters and history update only on `Some`,
-/// so concurrent finish/purge paths cannot double-count or underflow.
+/// Remove a connection exactly once with its token and live evidence.
 pub(super) async fn take_connection(
     runtime: &RuntimeInner,
     id: u64,
@@ -19,9 +16,8 @@ pub(super) async fn take_connection(
     Option<ConnectionEvidence>,
 )> {
     let token = runtime.cancellations.write().await.remove(&id);
-    // Remove the cancellation handle before the visible snapshot. A kill
-    // racing close can no longer report success after readers see the ID
-    // disappear while its token is still registered.
+    // Remove the cancellation handle first so readers cannot see a missing
+    // ID while its token remains registered.
     let snapshot = runtime.connections.write().await.remove(&id);
     let evidence = runtime.evidence.write().await.remove(&id);
     snapshot.map(|snapshot| (snapshot, token, evidence))
@@ -72,9 +68,7 @@ pub(super) async fn record_close(
     });
 }
 
-/// Fold one closed connection into reconciling metrics. Totals are
-/// derived from final stream evidence, so counters always agree with the
-/// history records they summarize.
+/// Reconcile close counters from final stream evidence.
 pub(super) fn aggregate_close_metrics(
     runtime: &RuntimeInner,
     snapshot: &ConnectionSnapshot,
@@ -178,10 +172,7 @@ pub(super) fn aggregate_close_metrics(
     }
 }
 
-/// Purge every remaining record for a proxy after its supervisor exits.
-/// Aborted tasks never run their finalizer, so the purge owns their
-/// accounting exactly once via `take_connection`, including bounded
-/// history with the purge outcome.
+/// Purge remaining proxy records and account for each aborted connection once.
 pub(super) async fn purge_proxy_connections(
     runtime: &RuntimeInner,
     proxy_name: &str,
@@ -239,7 +230,6 @@ pub(super) fn is_eggchaos_termination(error: &io::Error) -> bool {
         && error.to_string().starts_with("eggchaos stream terminated")
 }
 
-/// Human-readable stale-base conflict detail for scenario fail-fast.
 pub(super) fn conflict_message(proxy: &str, conflict: PolicyConflict) -> String {
     format!(
         "proxy {proxy} policy moved from generation {} to {} during the operation; retry from current state",
@@ -247,9 +237,6 @@ pub(super) fn conflict_message(proxy: &str, conflict: PolicyConflict) -> String 
     )
 }
 
-/// Merge live stream evidence into a snapshot copy. Accept-time fields
-/// are preserved; observed/pending generations, seed namespaces,
-/// transitions, counters, and active fault lists come from the streams.
 pub(super) fn merge_evidence(
     snapshot: &ConnectionSnapshot,
     evidence: Option<&ConnectionEvidence>,
@@ -325,8 +312,6 @@ pub(super) fn merge_evidence(
 }
 
 #[allow(clippy::too_many_arguments)]
-// M059: connection tasks need the full spawn bundle; threading a params
-// struct through would fork the supervisor spawn contract.
 #[allow(clippy::too_many_lines)]
 pub(super) async fn run_connection(
     client: TcpStream,

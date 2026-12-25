@@ -18,28 +18,19 @@ use tokio::net::TcpListener;
 
 const BUFFER_SIZE: usize = 64 * 1024;
 
-/// What the case does to bytes accepted from the caller.
 #[derive(Debug, Clone, Copy)]
 enum StreamKind {
-    /// Every accepted byte must be forwarded (preserving byte conservation).
     Preserving,
-    /// Engine may discard some accepted bytes by design (stream-loss,
-    /// blackhole-style composition).
     Destructive,
 }
 
-/// How the bytes are submitted to the chaos stream.
 #[derive(Debug, Clone, Copy)]
 enum StreamProfile {
-    /// Existing 8 MiB single-shot workload.
     Large,
-    /// Many small writes, every accepted byte owns a `poll_write`.
     Small,
-    /// Vectored write of equal-size iovecs spanning the entire payload.
     Vectored,
 }
 
-/// Which public constructor built the stream.
 #[derive(Debug, Clone, Copy)]
 enum StreamConstructor {
     Static,
@@ -118,16 +109,7 @@ async fn main() {
     }
 }
 
-/// Provenance embedded in stream case and probe reports (M047).
-///
-/// The canonical benchmark wrapper (`scripts/benchmark.sh`) collects one
-/// provenance object via `scripts/bench_provenance.py` and supplies it
-/// through `EGGCHAOS_BENCH_PROVENANCE_JSON` (either the bare object or the
-/// collector's `{"provenance": {...}}` envelope) so both JSON documents
-/// from one invocation carry identical provenance. A direct
-/// `cargo run --manifest-path benchmarks/Cargo.toml` that bypasses the
-/// wrapper emits an explicitly non-authoritative `unavailable` marker;
-/// canonical qualification docs must use the wrapper.
+/// Shared benchmark provenance; direct runs may emit an `unavailable` marker.
 fn bench_provenance() -> Value {
     let raw = std::env::var("EGGCHAOS_BENCH_PROVENANCE_JSON").unwrap_or_default();
     if !raw.trim().is_empty() {
@@ -414,10 +396,8 @@ fn stream_loss_latency_plan() -> FaultPlan {
     .expect("static benchmark plan")
 }
 
-/// A latency-only preserving plan whose `max_buffer_bytes` is intentionally
-/// smaller than the iovec-prefix supplied by the vectored profile. Exercises
-/// the bounded prefix optimization seam in `poll_write_vectored` without
-/// changing fault semantics.
+/// Exercises bounded vectored-prefix handling with a buffer smaller than the
+/// supplied iovec prefix.
 fn preserving_plan_4kb_max_buffer() -> FaultPlan {
     FaultPlan::new(vec![FaultSpec {
         id: FaultId::new("latency").expect("static fault id"),
@@ -526,14 +506,7 @@ async fn run_bare(bytes: usize) -> io::Result<(Duration, usize)> {
     Ok((start.elapsed(), received))
 }
 
-/// Run one chaos case.
-///
-/// Topology mirrors production: the `upstream` ChaosStream wraps the target
-/// socket so the relay's "client" half (the app side) writes through the
-/// engine and the relay forwards the engine's accepted bytes down to the
-/// target. This is the only way the engine evidence is observable: with the
-/// chaos stream on the read side the relay never calls its `poll_write` and
-/// the `note_direct`/engine counters would stay at zero.
+/// Runs a case with the engine on the target-side write path to observe evidence.
 async fn run_chaos(
     bytes: usize,
     plan: &FaultPlan,
@@ -612,13 +585,6 @@ async fn run_chaos(
         bytes_discarded,
     };
 
-    // Per WP1 invariants:
-    //
-    //   * Preserving cases must show every input byte accepted and forwarded,
-    //     with zero discards and the target receives exactly `bytes`.
-    //   * Destructive cases (stream loss with a positive loss rate) accept
-    //     the full input and may discard any subset. After the relay drains
-    //     upstream EOF the target receives exactly `bytes_forwarded`.
     match kind {
         StreamKind::Preserving => {
             assert_eq!(
@@ -689,9 +655,7 @@ async fn write_small_writes(client: &mut tokio::io::DuplexStream, bytes: usize) 
 
 async fn write_vectored(client: &mut tokio::io::DuplexStream, bytes: usize) -> io::Result<()> {
     const SEGMENT: usize = 4 * 1024;
-    // Pre-fill a single contiguous buffer so every vectored slice points at
-    // distinct, non-overlapping 4 KiB bytes. Distinct backing memory is the
-    // property the chaos engine cares about; values are uniform anyway.
+    // Distinct backing ranges exercise vectored-prefix handling regardless of byte values.
     let segment_block: Vec<u8> = vec![0xA5u8; bytes.max(SEGMENT)];
     if bytes == 0 {
         return Ok(());
@@ -705,9 +669,6 @@ async fn write_vectored(client: &mut tokio::io::DuplexStream, bytes: usize) -> i
         } else {
             remaining % SEGMENT
         };
-        // Build slices with explicit (start, end) byte ranges inside the
-        // pre-filled block. The actual buffers are kept alive in `ranges`
-        // for the entire batch; short writes re-slice over the same memory.
         let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(slices_in_batch);
         let mut cursor = 0usize;
         for index in 0..slices_in_batch {
@@ -805,11 +766,6 @@ async fn run_eggfetch_adapter(bytes: usize) -> io::Result<Value> {
     }))
 }
 
-/// Emit benchmark-only probes that cannot be derived reliably from
-/// end-to-end throughput numbers. Output goes to stderr as a separate JSON
-/// document so the stdout `{"cases":[…]}` keeps its analyzer-friendly shape.
-/// The `provenance` value must be the same object embedded in the stdout
-/// case report from this invocation.
 async fn emit_probes(provenance: &Value) {
     use std::fmt::Write as _;
     let provenance_json = serde_json::to_string(provenance).expect("provenance serializes");
@@ -833,8 +789,7 @@ async fn emit_probes(provenance: &Value) {
 }
 
 fn probes() -> Vec<serde_json::Value> {
-    // Hoist the live policy out of the timing loop so the probe measures the
-    // repeated-snapshot cost rather than the one-shot constructor.
+    // Keep construction outside the loop to isolate repeated snapshot cost.
     let live_empty = LivePolicy::new(FaultPlan::empty(), 7);
     let live_loss_zero = LivePolicy::new(stream_loss_plan(0.0, 0.0), 7);
     let live_4stage = LivePolicy::new(combined_latency_slice_plan(Duration::from_millis(1)), 7);

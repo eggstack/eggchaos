@@ -1,39 +1,8 @@
-//! Safe coarse embedding facade for eggchaos.
-//!
-//! ```text
-//! foreign caller (e.g. Python)
-//!   |
-//! eggchaos-native (PyO3, managed objects only)
-//!   |
-//! eggchaos-embed (this crate: lifecycle + coarse control)
-//!   |
-//!   +--> eggchaos-server::operations (typed native operation authority)
-//!   +--> eggchaos-protocol value/request types
-//!   +--> eggchaos-server lifecycle + ControlState authority
-//!   +--> eggchaos-experiment Scenario V2 authority
-//! ```
-//!
-//! This crate owns lifecycle and delegates every state change to the
-//! existing authorities. It never re-implements networking, policy
-//! publication, RNG derivation, or schedule compilation. Every public
-//! method delegates its conversion/state-call sequence to the typed
-//! `eggchaos_server::operations` facade (M051); this module adds only
-//! the blocking runtime, the start/shutdown lifecycle, and the
-//! `EmbedError` mapping on top. Each embedded service owns one
-//! private Tokio runtime on the calling thread's terms: every method
-//! blocks the caller until the operation completes, so foreign
-//! callers never observe Rust futures, `Arc`s, borrowed references,
-//! or `tokio::time::Instant`.
-//!
-//! Blocking contract: do not call these methods from inside an async
-//! context running on the embedded runtime (the runtime is private, so
-//! this only happens if the caller blocks its own executor thread while
-//! another task on the same thread awaits the facade — use a dedicated
-//! thread instead). Concurrent calls from multiple OS threads are safe.
+//! Safe blocking facade for embedded eggchaos services.
+//! Methods own runtime lifecycle and delegate state changes to existing authorities.
 #![deny(unsafe_code)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 use eggchaos_protocol::DatagramFaultSpecV1;
 use eggchaos_protocol::{
@@ -146,22 +115,25 @@ pub enum ScenarioRunView {
     V2(ScheduleRunV2),
 }
 
-/// An embedded eggchaos service: owned runtime plus control authority.
-///
-/// All methods block the calling thread. `shutdown` is idempotent;
-/// dropping without shutdown initiates shutdown without joining (the
-/// owned runtime is then released, aborting supervised tasks — never
-/// detaching them into the caller's process state).
+impl From<eggchaos_server::ScenarioRunLookup> for ScenarioRunView {
+    fn from(lookup: eggchaos_server::ScenarioRunLookup) -> Self {
+        match lookup {
+            eggchaos_server::ScenarioRunLookup::V1(record) => Self::V1(record),
+            eggchaos_server::ScenarioRunLookup::V2(record) => Self::V2(record),
+        }
+    }
+}
+
+/// Blocking embedded service with an owned runtime and control authority.
+/// Dropping without shutdown signals shutdown and releases the runtime.
 pub struct EmbeddedService {
     runtime: tokio::runtime::Runtime,
     control: ControlState,
-    closed: Arc<AtomicBool>,
+    closed: AtomicBool,
 }
 
 impl EmbeddedService {
     /// Start an embedded service with no proxies.
-    // M059: `EmbedOptions` is the stable public construction API; keep
-    // by-value ownership instead of borrowing to avoid a breaking change.
     #[allow(clippy::needless_pass_by_value)]
     pub fn start(options: EmbedOptions) -> Result<Self, EmbedError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -189,7 +161,7 @@ impl EmbeddedService {
         Ok(Self {
             runtime,
             control,
-            closed: Arc::new(AtomicBool::new(false)),
+            closed: AtomicBool::new(false),
         })
     }
 
@@ -208,19 +180,12 @@ impl EmbeddedService {
         self.closed.load(Ordering::SeqCst)
     }
 
-    /// Global configuration generation (synchronous snapshot read).
-    ///
-    /// Reads the live generation even after close (snapshots stay
-    /// observable); use [`Self::is_closed`] to gate lifecycle.
+    /// Read the live configuration generation, including after close.
     pub fn generation(&self) -> u64 {
         self.control.generation()
     }
 
-    /// Share the underlying control authority (advanced Rust embedding).
-    ///
-    /// The returned handle aliases this service's state; prefer the
-    /// coarse methods above unless an existing `ControlState` consumer
-    /// must attach to the embedded runtime.
+    /// Share the underlying control authority for advanced Rust embedding.
     pub fn control_state(&self) -> ControlState {
         self.control.clone()
     }
@@ -263,8 +228,6 @@ impl EmbeddedService {
     pub fn reset(&self) -> Result<eggchaos_server::ResetReport, EmbedError> {
         self.block_on(async { reset_service(&self.control).await.map_err(EmbedError::from) })
     }
-
-    // ------------------------------------------------------------ stream proxies
 
     /// Create a stream proxy; returns the view plus the generation.
     pub fn create_proxy(
@@ -328,8 +291,6 @@ impl EmbeddedService {
                 .map_err(EmbedError::from)
         })
     }
-
-    // ------------------------------------------------------------ stream faults
 
     /// Add a stream fault; returns direction, view, and generation.
     pub fn add_fault(
@@ -406,8 +367,6 @@ impl EmbeddedService {
         })
     }
 
-    // ------------------------------------------------------------ connections
-
     /// Snapshot active stream connections.
     pub fn connections(&self) -> Result<Vec<eggchaos_server::ConnectionSnapshot>, EmbedError> {
         self.block_on(async { Ok(self.control.connections().await) })
@@ -440,8 +399,6 @@ impl EmbeddedService {
     pub fn history(&self) -> Result<Vec<eggchaos_server::ClosedConnection>, EmbedError> {
         self.block_on(async { Ok(self.control.history().await) })
     }
-
-    // ------------------------------------------------------------ scenarios
 
     /// Apply a Scenario V1 document; returns the run record view.
     pub fn apply_scenario_v1(&self, scenario: ScenarioV1) -> Result<ScenarioRunV1, EmbedError> {
@@ -488,10 +445,7 @@ impl EmbeddedService {
         self.block_on(async {
             get_scenario_run(&self.control, run_id)
                 .await
-                .map(|record| match record {
-                    eggchaos_server::ScenarioRunLookup::V1(record) => ScenarioRunView::V1(record),
-                    eggchaos_server::ScenarioRunLookup::V2(record) => ScenarioRunView::V2(record),
-                })
+                .map(ScenarioRunView::from)
                 .ok_or_else(|| EmbedError::NotFound(format!("scenario run {run_id}")))
         })
     }
@@ -501,15 +455,10 @@ impl EmbeddedService {
         self.block_on(async {
             cancel_scenario_run(&self.control, run_id)
                 .await
-                .map(|record| match record {
-                    eggchaos_server::ScenarioRunLookup::V1(record) => ScenarioRunView::V1(record),
-                    eggchaos_server::ScenarioRunLookup::V2(record) => ScenarioRunView::V2(record),
-                })
+                .map(ScenarioRunView::from)
                 .ok_or_else(|| EmbedError::NotFound(format!("scenario run {run_id}")))
         })
     }
-
-    // ------------------------------------------------------------ datagrams
 
     /// Create a datagram proxy; returns the view plus the generation.
     pub fn create_datagram_proxy(
@@ -576,10 +525,6 @@ impl EmbeddedService {
 
     /// Add a datagram fault; returns direction, view, and generation.
     ///
-    /// Mutation semantics (duplicate/cross-direction conflicts, plan
-    /// reconstruction, generation-guarded publication) are owned by the
-    /// shared [`ControlState`] authority; this method only delegates
-    /// through the typed operation facade (M051).
     pub fn add_datagram_fault(
         &self,
         proxy: &str,

@@ -19,9 +19,7 @@ const PAYLOAD_BYTES: usize = 1200;
 const CLIENTS: usize = 8;
 const WINDOW_SIZE: usize = 32;
 
-/// Cardinalities M042 attempts for scale measurement. The harness records the
-/// largest cardinality it could actually pre-warm on the host so M044 has a
-/// measured target rather than an invented one.
+/// Requested association counts for scale workloads.
 const SCALE_TARGETS: &[usize] = &[1, 8, 256, 1_024, 4_096];
 
 #[derive(Debug)]
@@ -49,10 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|x| x.parse::<usize>().ok())
         .filter(|x| *x > 0)
         .unwrap_or(3);
-    // M068: the M048 Tier B budget gate needs many datagrams per round and
-    // several rounds to stabilize the p95 estimate, and it only decides the
-    // six budget cases. A comma-separated selector lets that gate spend its
-    // time budget on samples instead of the unrelated fault catalogue.
+    // A case-list selector lets budget runs skip the unrelated fault catalogue.
     let selected_cases: Option<HashSet<String>> = std::env::var("EGGCHAOS_DATAGRAM_BENCH_CASES")
         .ok()
         .map(|list| {
@@ -64,10 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|cases| !cases.is_empty());
     let selected_case = std::env::var("EGGCHAOS_DATAGRAM_BENCH_CASE").ok();
     let selected = |name: &str| {
-        // Use exact-name matching so e.g. `scale_warm_1` does not also match
-        // `scale_warm_16`. The earlier `starts_with` clause mis-matched
-        // because every longer `scale_warm_<N>` shares the
-        // `scale_warm_<digit>` prefix.
+        // Exact matching keeps `scale_warm_1` separate from `scale_warm_16`.
         if let Some(cases) = selected_cases.as_ref() {
             return cases.contains(name);
         }
@@ -183,8 +175,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Per-case outcome split into (sample, mode, datagram_count, extra_metadata)
-/// so the harness can attach scale metadata alongside the common samples.
 struct Outcome(Sample, &'static str, usize, Option<serde_json::Value>);
 
 impl Outcome {
@@ -193,14 +183,11 @@ impl Outcome {
     }
 }
 
-/// Return the scale-warm target cardinality for `scale_warm_<N>` cases, or
-/// `None` if the name is not a scale-warm case.
 fn scale_warm_target(name: &str) -> Option<usize> {
     let suffix = name.strip_prefix("scale_warm_")?;
     suffix.parse().ok()
 }
 
-/// Return the hot-with-idle target cardinality for `hot_with_idle_<N>` cases.
 fn hot_with_idle_target(name: &str) -> Option<usize> {
     let suffix = name.strip_prefix("hot_with_idle_")?;
     suffix.parse().ok()
@@ -297,15 +284,12 @@ fn cases() -> Vec<(&'static str, Option<Vec<DatagramFaultSpec>>)> {
     ];
     for &target in SCALE_TARGETS {
         out.push((
-            // scale_warm_<N>: pre-warm N associations, then time a single
-            // hot client's steady-state RTT throughput and latency.
+            // Measure one hot client after pre-warming N associations.
             Box::leak(format!("scale_warm_{target}").into_boxed_str()) as &'static str,
             Some(vec![]),
         ));
         out.push((
-            // hot_with_idle_<N>: pre-warm N associations then leave them
-            // idle; measure a hot client's steady-state latency to observe
-            // reaper / registry scan contributions.
+            // Keep N associations idle to expose registry and reaper overhead.
             Box::leak(format!("hot_with_idle_{target}").into_boxed_str()) as &'static str,
             Some(vec![]),
         ));
@@ -375,11 +359,7 @@ async fn start_echo() -> Result<(SocketAddr, tokio::task::JoinHandle<()>), std::
     Ok((address, task))
 }
 
-/// Benchmark-local bare fixed-target relay with the same client -> proxy ->
-/// fixed target -> proxy -> client socket topology as the eggchaos UDP
-/// runtime but no [`DatagramDirectionEngine`]. This isolates the unavoidable
-/// extra socket-hop cost from chaos-engine overhead. It is benchmark-only and
-/// must not become a second production runtime.
+/// Baseline fixed-target UDP relay without the engine, isolating socket-hop overhead.
 async fn start_bare_relay(
     target: SocketAddr,
 ) -> Result<(SocketAddr, tokio::task::JoinHandle<()>), std::io::Error> {
@@ -459,11 +439,7 @@ async fn run_bare_windowed(count: usize) -> Result<Sample, Box<dyn std::error::E
 
 async fn run_proxy_windowed(count: usize) -> Result<Sample, Box<dyn std::error::Error>> {
     let (target, echo) = start_echo().await?;
-    // The windowed workload keeps WINDOW_SIZE datagrams outstanding, which
-    // exceeds the default 16-deep per-association ingress queue. Use a deeper
-    // benchmark-only ingress bound (production defaults are unchanged) so the
-    // windowed budget measures engine/runtime forwarding cost rather than the
-    // documented bounded-ingress drop/retry path.
+    // Raise the ingress bound so the windowed sample measures forwarding, not retries.
     let runtime = DatagramRuntime::new(DatagramRuntimeLimits {
         ingress_per_association: 64,
         ..DatagramRuntimeLimits::default()
@@ -643,12 +619,7 @@ async fn exchange(
     Ok((sample(start, latencies, attempts, 0, count), attempts))
 }
 
-/// Windowed/saturated throughput: keep up to [`WINDOW_SIZE`] datagrams
-/// outstanding, each carrying a deterministic sequence ID in its first eight
-/// bytes. Replies are matched by sequence ID; already-completed IDs count as
-/// duplicates (reported explicitly) rather than completions. The run is
-/// bounded: unacknowledged datagrams are resent a bounded number of times and
-/// the whole run fails after an overall deadline instead of hanging.
+/// Windowed throughput with sequence-matched replies, bounded retries, and a deadline.
 async fn exchange_windowed(client: &UdpSocket, count: usize) -> Result<Sample, std::io::Error> {
     const RESEND_TIMEOUT: Duration = Duration::from_millis(200);
     const MAX_RESENDS: u64 = 20;
@@ -742,10 +713,6 @@ async fn send_sequence(client: &UdpSocket, sequence: usize) -> Result<(), std::i
     Ok(())
 }
 
-/// Scale-warm: pre-warm `target` associations before timing the steady-state
-/// interval for a single hot client. Returns the requested cardinality plus
-/// the one the host actually achieved (OS port/FD limits may reduce it for
-/// cardinalities like 4096 on macOS).
 struct ScaleWarmResult {
     sample: Sample,
     achieved_cardinality: usize,
@@ -756,7 +723,7 @@ async fn run_scale_warm(
     target: usize,
 ) -> Result<ScaleWarmResult, Box<dyn std::error::Error>> {
     let (target_addr, echo) = start_echo().await?;
-    // The proxy default caps associations at 256; scale targets go higher.
+    // Scale targets exceed the production default association cap.
     let limits = DatagramRuntimeLimits {
         max_associations: 8192,
         ..DatagramRuntimeLimits::default()
@@ -772,9 +739,7 @@ async fn run_scale_warm(
     let view = runtime.create_proxy(proxy).await?;
     let bound = view.bound_addr.expect("bound");
     let achieved = prewarm_associations(bound, target).await.len();
-    // Give the listener task the chance to finish registering every
-    // association's upstream UDP socket. Without this wait the timed
-    // exchange can race a setup that has not yet published.
+    // Avoid racing the timed exchange with association registration.
     tokio::time::sleep(Duration::from_millis(target.max(1).min(500) as u64)).await;
     let client = UdpSocket::bind("127.0.0.1:0").await?;
     client.connect(bound).await?;
@@ -788,11 +753,6 @@ async fn run_scale_warm(
     })
 }
 
-/// Hot with idle: pre-warm `target` associations via one warmup packet each,
-/// then time one hot client's RTT throughput and latency. The hot client's
-/// path runs while the other associations sit idle (no traffic), so any
-/// measurable increase in steady-state latency vs `scale_warm_1` is
-/// attributable to the registry/reaper handling idle entries.
 struct HotWithIdleResult {
     sample: Sample,
     achieved_cardinality: usize,
@@ -831,11 +791,7 @@ async fn run_hot_with_idle(
     })
 }
 
-/// Open `target` distinct UDP clients, connect each to the listener, and
-/// send a small warmup packet so the runtime registers a distinct
-/// association for every client. Sequential pre-warming keeps the per-step
-/// runtime registration calm; on failure, return the partially-filled buffer
-/// and let the caller record the achieved cardinality.
+/// Pre-warms distinct UDP associations and returns the achieved cardinality on failure.
 async fn prewarm_associations(bound: SocketAddr, target: usize) -> Vec<UdpSocket> {
     let mut clients = Vec::with_capacity(target);
     let warmup = vec![0xA5u8; 64];
@@ -861,11 +817,7 @@ async fn open_warmup_client(
     Ok(socket)
 }
 
-/// Core-only scheduler scaling probes at representative ready-queue depths.
-/// No sockets are involved: a long-delay plan holds `depth` candidates while
-/// `next_deadline` peeks are timed, then a zero-delay plan measures drain
-/// behavior at the same depths. This separates engine scheduling cost from
-/// socket and runtime overhead.
+/// Measures scheduler admission, peek, and drain costs without socket overhead.
 fn scheduler_probes() -> Vec<serde_json::Value> {
     const DEPTHS: [usize; 4] = [1, 32, 256, 1024];
     const PEEK_ITERS: usize = 2_000;

@@ -1,17 +1,4 @@
-//! Typed native application operation authority.
-//!
-//! M051 collapses the duplicated conversion + state-call sequences that
-//! `admin.rs` and `eggchaos-embed` were each maintaining independently.
-//! HTTP and embed transports now both call the methods on this
-//! authority. The authority operates on already-parsed protocol DTOs
-//! and returns typed runtime results plus a single [`ControlError`]
-//! category; transport layers (HTTP status, JSON envelope, embed
-//! `EmbedError` mapping) live outside.
-//!
-//! The authority is not a second mutable state store: every method
-//! delegates to the single [`ControlState`] / [`DatagramRuntime`]
-//! authority. It contains no HTTP types, no `PyO3` types, no body or
-//! status selection, and no metrics text handling.
+//! Typed operations over the server control state.
 
 use eggchaos_core::{Direction, FaultSpec};
 use eggchaos_protocol::{
@@ -31,9 +18,14 @@ use crate::{
     scenario_v1_into_runtime, DatagramFaultSpecV1, ScenarioRunV1,
 };
 
-/// Outcome of an apply-style operation. The `view` is the post-mutation
-/// runtime view, `generation` is the global configuration generation
-/// after publication.
+fn map_scenario_error(error: EggchaosError) -> ControlError {
+    match error {
+        EggchaosError::Control(inner) => inner,
+        other => ControlError::Invalid(other.to_string()),
+    }
+}
+
+/// Outcome of an apply-style operation.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProxyApplyOutcome {
     /// Post-mutation proxy view.
@@ -73,9 +65,7 @@ pub struct DatagramProxyApplyOutcome {
     pub generation: u64,
 }
 
-/// Dispatch a `apply_scenario` V1/V2 union. The HTTP/embed layer
-/// inspects the body for the version tag and routes through one of the
-/// two typed methods below.
+/// Dispatch a V1/V2 scenario apply operation.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "family", rename_all = "kebab-case")]
 pub enum ScenarioApplyOutcome {
@@ -241,10 +231,7 @@ pub async fn apply_scenario_v1(
     let record = state
         .start_scenario(scenario)
         .await
-        .map_err(|error| match error {
-            EggchaosError::Control(inner) => inner,
-            other => ControlError::Invalid(other.to_string()),
-        })?;
+        .map_err(map_scenario_error)?;
     Ok(ScenarioRunV1::from(record))
 }
 
@@ -257,10 +244,7 @@ pub async fn apply_scenario_v2_dto(
     let record = state
         .start_schedule_v2(source)
         .await
-        .map_err(|error| match error {
-            EggchaosError::Control(inner) => inner,
-            other => ControlError::Invalid(other.to_string()),
-        })?;
+        .map_err(map_scenario_error)?;
     Ok(ScheduleRunV2::from(record))
 }
 
@@ -284,7 +268,7 @@ pub fn compile_scenario_v2_dto(
     Ok(ScheduleCompileV2::from_compiled(&compiled))
 }
 
-/// V1/V2-dispatched scenario run lookup. Returns `None` for unknown IDs.
+/// Look up a V1/V2 scenario run by ID.
 pub async fn get_scenario_run(state: &ControlState, run_id: u64) -> Option<ScenarioRunLookup> {
     if let Some(record) = state.get_scenario(run_id).await {
         return Some(ScenarioRunLookup::V1(ScenarioRunV1::from(record)));
@@ -295,8 +279,7 @@ pub async fn get_scenario_run(state: &ControlState, run_id: u64) -> Option<Scena
     None
 }
 
-/// V1/V2-dispatched scenario run cancellation. Returns `None` for
-/// unknown IDs; returns the post-cancel record otherwise.
+/// Cancel a V1/V2 scenario run by ID.
 pub async fn cancel_scenario_run(state: &ControlState, run_id: u64) -> Option<ScenarioRunLookup> {
     if let Some(record) = state.cancel_scenario(run_id).await {
         return Some(ScenarioRunLookup::V1(ScenarioRunV1::from(record)));
@@ -307,15 +290,12 @@ pub async fn cancel_scenario_run(state: &ControlState, run_id: u64) -> Option<Sc
     None
 }
 
-/// Reset the service. Single typed authority; HTTP and embed both
-/// reach this method.
+/// Reset the service.
 pub async fn reset_service(state: &ControlState) -> Result<ResetReport, ControlError> {
     state.reset().await
 }
 
-/// Terminate an active connection by id. Returns `Ok(true)` if a
-/// connection was actually terminated, `Ok(false)` if the id is
-/// unknown (transports map `false` to a not-found response).
+/// Terminate an active connection by id.
 pub async fn kill_connection(state: &ControlState, id: u64) -> bool {
     state.kill(id).await
 }
@@ -325,15 +305,13 @@ pub async fn kill_datagram_association(state: &ControlState, id: u64) -> bool {
     state.kill_datagram_association(id).await
 }
 
-/// Fetch an active connection snapshot. `None` is "not found" — the
-/// transport decides how to surface it.
+/// Fetch an active connection snapshot.
 pub async fn get_connection(state: &ControlState, id: u64) -> Option<ConnectionSnapshot> {
     state.get_connection(id).await
 }
 
-/// Apply the wire runtime configuration to admission + datagram
-/// limits; the typed return keeps the authority agnostic of how the
-/// caller chooses to consume the values.
+/// Apply the wire runtime configuration to admission + datagram limits; the typed return keeps
+/// the authority agnostic of how the caller chooses to consume the values.
 #[derive(Debug, Clone)]
 pub struct RuntimeLimitApply {
     /// Admission / history limits.
@@ -346,8 +324,7 @@ pub struct RuntimeLimitApply {
     pub termination_grace: std::time::Duration,
 }
 
-/// Newtype around `NonZeroUsize` to keep the typed return value
-/// trivially `Serialize`-able for embed presentation layers.
+/// Runtime limit values returned by configuration application.
 #[derive(Debug, Clone, Copy)]
 pub struct NonZeroUsizeShim(pub std::num::NonZeroUsize);
 
@@ -376,8 +353,7 @@ impl Serialize for NonZeroUsizeShim {
     }
 }
 
-/// Apply the wire runtime configuration. The transport can use the
-/// returned `RuntimeLimitApply` to construct a `ServiceBuilder`.
+/// Apply the wire runtime configuration.
 pub fn apply_runtime_config(config: RuntimeConfigV1) -> Result<RuntimeLimitApply, ControlError> {
     let admission = runtime_admission_limits(config).map_err(ControlError::Invalid)?;
     let datagram = runtime_datagram_limits(config.datagram).map_err(ControlError::Invalid)?;
@@ -392,19 +368,12 @@ pub fn apply_runtime_config(config: RuntimeConfigV1) -> Result<RuntimeLimitApply
 }
 
 /// Apply a stream fault plan assembled from a raw `FaultSpec` vector.
-/// Internal helper for advanced embeds; HTTP routes go through the
-/// `apply_stream_fault_upsert` path.
 pub async fn apply_stream_plan(
     state: &ControlState,
     name: &str,
     direction: Direction,
     faults: Vec<FaultSpec>,
 ) -> Result<u64, ControlError> {
-    // Stream plan replacement is not currently exposed as a typed
-    // operation in the runtime; the HTTP/embed layers compose
-    // `FaultPlan::new(faults)` and route through a fault upsert for
-    // each stage. We expose the helper to keep embed façades
-    // symmetrical but delegate to the existing typed method.
     let _ = (state, name, direction, faults);
     Err(ControlError::Invalid(
         "stream plan replacement is exposed through fault upsert/patch; use apply_stream_fault_upsert".into(),
@@ -448,10 +417,6 @@ mod tests {
 
     #[test]
     fn stream_fault_patch_requires_valid_fault_id_on_real_call() {
-        // An upsert that would otherwise succeed still flows through
-        // the typed `fault_upsert_into_runtime` path. Verify the
-        // facade does not bypass fault-id validation by attempting a
-        // valid construction.
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -469,9 +434,6 @@ mod tests {
                 },
             };
             let outcome = apply_stream_fault_upsert(&state, "missing-proxy", upsert).await;
-            // The proxy does not exist; the typed state authority
-            // returns NotFound, proving the facade forwards the
-            // control error directly without intermediate mutation.
             assert!(matches!(outcome.unwrap_err(), ControlError::NotFound(_)));
         });
     }

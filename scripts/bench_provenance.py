@@ -1,46 +1,7 @@
 #!/usr/bin/env python3
-"""Single benchmark-provenance authority for M047.
+"""Collect shared source provenance for benchmark reports.
 
-Collects one shared provenance object used by stream, stream-probe, and
-datagram benchmark reports. Stdlib-only, portable across macOS/Linux.
-
-Provenance schema (version 1)::
-
-    {
-        "schema": 1,
-        "head_sha": "<40-hex HEAD>" | null,
-        "worktree": "clean" | "dirty" | "unknown",
-        "authoritative": bool,
-        "source_fingerprint": "<64-hex sha256>" | null,
-        "index_dirty": bool,
-        "tracked_dirty": bool,
-        "untracked_source": bool,
-        "git_describe": str | null,
-        "collector": "bench_provenance.py v1"
-    }
-
-Rules (frozen by M047 WP1, see qualification/performance/README.md):
-
-* ``head_sha`` is the base HEAD from ``git rev-parse HEAD``. It is NOT
-  proof of a clean tree by itself.
-* ``authoritative`` is true only when ``worktree == "clean"`` and
-  ``head_sha`` is a 40-hex SHA. A dirty tree can never be authoritative.
-* ``source_fingerprint`` is null on clean trees and a stable
-  ``sha256`` hex digest of the dirty source delta otherwise. It covers
-  byte content of source-relevant dirty/untracked files (sorted
-  ``status + relpath + content-sha`` manifest), never the output
-  artifact itself.
-* Source-relevant means: tracked modifications (staged or unstaged) and
-  non-ignored untracked files, minus documented generated/output paths:
-  any path with a ``target`` component, any ``*.json`` under
-  ``qualification/performance/``, and caller-supplied ``--exclude``
-  paths (e.g. the report destination being written).
-* No absolute local paths, usernames, tokens, environment dumps, or
-  full ``git status`` text are emitted.
-* Collection never mutates Git state (no add/stash/commit).
-
-Usage::
-
+Usage:
     python3 scripts/bench_provenance.py --json [--exclude PATH ...]
     python3 scripts/bench_provenance.py --json --require-clean [--exclude PATH ...]
 """

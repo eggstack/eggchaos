@@ -1,9 +1,6 @@
-"""Remote/native conformance: the same representative scenario through the
-M033 remote client (loopback daemon) and the M034 native module must agree
-on native views and deterministic identifiers.
+"""Remote and native clients must agree on views and deterministic identifiers.
 
-Requires EGGCHAOS_ADMIN_URL (remote daemon) and the installed
-eggchaos_native wheel. Run via scripts/qualify_python_native.sh.
+Requires EGGCHAOS_ADMIN_URL and the installed eggchaos_native wheel.
 """
 
 import os

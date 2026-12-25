@@ -1,13 +1,5 @@
-//! Oracle differential corpus (M012 WP5).
-//!
-//! Spins the pinned `toxiproxy-server` v2.12.0 oracle (via `TOXIPROXY_SERVER`)
-//! next to the in-process eggchaos compatibility server and runs the same
-//! API and data-plane sequences against both, comparing status codes and
-//! parsed bodies. Without the env var (or with a version mismatch) the test
-//! reports `incomplete` and passes without asserting parity.
-//!
-//! Run: `TOXIPROXY_SERVER=/tmp/oracle/toxiproxy-server cargo test -p
-//! eggchaos-toxiproxy --test differential`.
+//! Differential API and data-plane tests against the pinned Toxiproxy v2.12.0 oracle.
+//! Without a runnable configured oracle, the test reports incomplete without asserting parity.
 
 use std::{
     net::SocketAddr,
@@ -135,9 +127,7 @@ async fn call(method: &str, base: &str, path: &str, body: Option<&str>) -> Reply
     }
 }
 
-/// Replace concrete listener addresses with a placeholder: the two servers
-/// must bind disjoint ports, so exact listen values cannot match. Concrete
-/// bind behavior is asserted per server (see `assert_listen`).
+/// Replace concrete listener addresses, which differ between servers.
 fn normalize(value: &mut Value) {
     match value {
         Value::Object(map) => {
@@ -157,9 +147,7 @@ fn normalize(value: &mut Value) {
     }
 }
 
-/// Canonicalize every JSON number to its f64 value so encoding-only
-/// differences (`1` from Go vs `1.0` from `serde_json`) do not fail
-/// comparison. Numeric magnitudes still compare exactly.
+/// Canonicalize JSON numbers to ignore integer-versus-float encoding.
 fn normalize_numbers(value: &mut Value) {
     match value {
         Value::Number(number) => {
@@ -181,14 +169,7 @@ fn normalize_numbers(value: &mut Value) {
     }
 }
 
-/// Declared normalizations for recorded intent-compatible divergences (see
-/// `plans/reference/toxiproxy-parity.md`):
-/// - `toxicity` is clamped into [0, 1] on both sides (the oracle stores
-///   out-of-range values verbatim; exact clamped values are asserted in the
-///   dedicated toxicity cases);
-/// - degenerate zero numerics that native `NonZero` bounds cannot represent
-///   coalesce to 1 on both sides (bandwidth `rate`, slicer `average_size`,
-///   `limit_data` `bytes`).
+/// Normalize known toxicity and zero-value differences for comparison.
 fn normalize_recorded(value: &mut Value) {
     match value {
         Value::Object(map) => {
@@ -363,11 +344,8 @@ fn proxy_listen(body: &[u8]) -> SocketAddr {
     value["listen"].as_str().unwrap().parse().unwrap()
 }
 
-// M059: differential data-plane fixture must stay in one function to share
-// the oracle/ours corpus; splitting would fork the pinned v2.12 coverage.
 #[allow(clippy::too_many_lines)]
 async fn data_plane(corpus: &mut Corpus, oracle_base: &str, ours_base: &str) {
-    // One echo upstream and one ephemeral proxy per server.
     let mut listens = Vec::new();
     for (tag, base) in [("oracle", oracle_base), ("ours", ours_base)] {
         let upstream = echo_upstream().await;
@@ -386,7 +364,6 @@ async fn data_plane(corpus: &mut Corpus, oracle_base: &str, ours_base: &str) {
         listens.push((tag, base.to_owned(), listen));
     }
 
-    // Latency preserves bytes and delays on both sides.
     for (tag, base, listen) in &listens {
         call(
             "POST",
@@ -427,10 +404,7 @@ async fn data_plane(corpus: &mut Corpus, oracle_base: &str, ours_base: &str) {
         .await;
     }
 
-    // Sustained bandwidth pacing: compare byte preservation and a broad
-    // throughput window, not scheduler-exact completion times. The oracle
-    // and native output pipelines have different chunk schedulers, so their
-    // measured times may differ by up to a factor of three.
+    // Different chunk schedulers require a broad throughput tolerance.
     let mut bandwidth_seconds = Vec::new();
     for (tag, base, listen) in &listens {
         call(
@@ -539,9 +513,7 @@ async fn data_plane(corpus: &mut Corpus, oracle_base: &str, ours_base: &str) {
         .await;
     }
 
-    // Slicer compares preserved stream bytes and a tolerant observable
-    // pacing floor; exact Go random chunk sequences are intentionally not
-    // asserted against the deterministic native slicer.
+    // Randomized oracle chunk sequences need not match the deterministic slicer.
     let mut slicer_seconds = Vec::new();
     for (tag, base, listen) in &listens {
         call(
@@ -591,7 +563,6 @@ async fn data_plane(corpus: &mut Corpus, oracle_base: &str, ours_base: &str) {
         .await;
     }
 
-    // limit_data exact boundary on both sides.
     for (tag, base, listen) in &listens {
         call(
             "POST",
@@ -627,7 +598,6 @@ async fn data_plane(corpus: &mut Corpus, oracle_base: &str, ours_base: &str) {
         .await;
     }
 
-    // timeout=0 blocks until the toxic is removed (fresh connection after).
     for (tag, base, listen) in &listens {
         call(
             "POST",
@@ -668,7 +638,6 @@ async fn data_plane(corpus: &mut Corpus, oracle_base: &str, ours_base: &str) {
     }
     corpus.passed += 1;
 
-    // reset_peer terminates the connection on both sides.
     for (tag, base, listen) in &listens {
         call(
             "POST",
@@ -694,8 +663,6 @@ async fn data_plane(corpus: &mut Corpus, oracle_base: &str, ours_base: &str) {
 }
 
 #[tokio::test]
-// M059: pinned v2.12 differential corpus must stay in one test to preserve
-// byte-identical API/data-plane coverage; splitting would fork the corpus.
 #[allow(clippy::too_many_lines)]
 async fn toxiproxy_v212_differential() {
     let Some(bin) = std::env::var("TOXIPROXY_SERVER").ok() else {
@@ -755,7 +722,6 @@ async fn toxiproxy_v212_differential() {
         None,
     )
     .await;
-    // Malformed bodies differ in Go-specific text; status parity only.
     {
         let oracle = call("POST", &oracle_base, "/proxies", Some("{bad")).await;
         let ours = call("POST", &ours_base, "/proxies", Some("{bad")).await;
@@ -772,8 +738,6 @@ async fn toxiproxy_v212_differential() {
     )
     .await;
 
-    // Fixed-port proxies on disjoint ranges per server; listen values are
-    // normalized, with concrete binds asserted per server below.
     let (o_port, u_port) = (19801u16, 18801u16);
     let mk = |name: &str, port: u16| {
         json!({"name": name, "listen": format!("127.0.0.1:{port}"), "upstream": "127.0.0.1:1"})
@@ -827,7 +791,6 @@ async fn toxiproxy_v212_differential() {
     )
     .await;
 
-    // Toxic defaults for all seven types, full attribute objects.
     for toxic in [
         "latency",
         "bandwidth",
@@ -903,7 +866,6 @@ async fn toxiproxy_v212_differential() {
         ),
     )
     .await;
-    // PATCH update paths (the pinned Go client uses PATCH for toxic updates).
     both(
         &mut corpus,
         "patch-proxy-update",
@@ -977,8 +939,6 @@ async fn toxiproxy_v212_differential() {
         Some(&json!({"name": "z", "type": "latency", "stream": "downstream"}).to_string()),
     )
     .await;
-    // Out-of-range toxicity: oracle echoes verbatim, we clamp; status parity
-    // plus explicit clamp assertion.
     for toxicity in [2.5f64, -1.0] {
         let body = json!({"name": format!("t{toxicity}"), "type": "latency", "stream": "downstream", "toxicity": toxicity}).to_string();
         let oracle = call("POST", &oracle_base, "/proxies/p1/toxics", Some(&body)).await;
@@ -1009,7 +969,6 @@ async fn toxiproxy_v212_differential() {
     )
     .await;
 
-    // Populate matrix.
     both(
         &mut corpus,
         "populate-empty",
@@ -1043,7 +1002,6 @@ async fn toxiproxy_v212_differential() {
         Some(&json!([{"listen":"127.0.0.1:1","upstream":"127.0.0.1:2"}]).to_string()),
     )
     .await;
-    // Keep-path uses per-server listen ports; listen values normalized.
     {
         let mk_keep = |port: u16| {
             json!([{"name":"p1","listen":format!("127.0.0.1:{port}"),"upstream":"127.0.0.1:1","enabled":false}])
@@ -1054,7 +1012,6 @@ async fn toxiproxy_v212_differential() {
         corpus.check("populate-keep", &oracle, &ours);
     }
 
-    // Reset: disable, then reset and compare.
     call(
         "POST",
         &oracle_base,
@@ -1111,10 +1068,8 @@ async fn toxiproxy_v212_differential() {
     )
     .await;
 
-    // Data-plane byte/timing behavior.
     data_plane(&mut corpus, &oracle_base, &ours_base).await;
 
-    // Cleanup parity then final report.
     both(
         &mut corpus,
         "delete",

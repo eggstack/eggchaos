@@ -1,22 +1,9 @@
-//! Native operation inventory: the single machine-readable route authority.
-//!
-//! Every implemented native route appears exactly once in
-//! [`NATIVE_OPERATIONS`]. The checked-in `OpenAPI` document and the
-//! drift tests compare against this table, so adding a route without
-//! updating the table fails CI by construction.
-//!
-//! Path templates use `{name}` / `{id}` placeholders matching the
-//! `OpenAPI` document. Authentication is uniform: when the admin listener
-//! is configured with a bearer token, every operation below requires
-//! `Authorization: Bearer <token>`; loopback listeners without a token
-//! accept unauthenticated requests.
+//! Native operation inventory and route metadata.
+//! Entries are checked against the `OpenAPI` contract.
 
 use serde::{Deserialize, Serialize};
 
-/// `OpenAPI` contract document version served alongside the DTO authority.
-///
-/// Bump only with an explicit versioned contract decision; DTO moves alone
-/// (M032) do not bump the native contract.
+/// Version of the native API contract document.
 pub const OPENAPI_CONTRACT_VERSION: &str = "1.0.0";
 
 /// One native control operation.

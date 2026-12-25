@@ -1,17 +1,5 @@
-//! M038 post-v2.12 differential corpus: pinned `40f7fd31` source-build
-//! oracle vs the eggchaos `post-v2.12-2026-09-25` profile, restricted to
-//! the `packet_loss` surface.
-//!
-//! Spins the upstream oracle (via `TOXIPROXY_POST_V2_12_SERVER`) and the
-//! in-process eggchaos compatibility server with the snapshot profile and
-//! runs the same API and data-plane sequences against both, comparing
-//! status codes, exact edges, and recorded intent-compatible stochastic
-//! behavior. Without the env var (or with a missing/unrunnable oracle) the
-//! test reports `incomplete` and passes without asserting parity.
-//!
-//! Run: `TOXIPROXY_POST_V2_12_SERVER=/path/to/oracle
-//! EGGCHAOS_REQUIRE_POST_V2_12_ORACLE=1 cargo test -p eggchaos-toxiproxy
-//! --test post_v212_differential`.
+//! Differential tests for the post-v2.12 `packet_loss` profile.
+//! Without a runnable configured oracle, the test reports incomplete without asserting parity.
 
 use std::{
     net::SocketAddr,
@@ -211,11 +199,6 @@ impl Corpus {
     }
 }
 
-/// Native `stream-loss` clamps finite out-of-range values into [0, 1]; the
-/// oracle echoes verbatim. The differential accepts equality under that
-/// clamp so the API surface matches except for the recorded divergence.
-/// Recurses into array elements so per-toxic normalization in list
-/// responses applies.
 fn normalize_packet_loss(value: &mut Value) {
     match value {
         Value::Array(items) => {
@@ -244,10 +227,6 @@ fn normalize_packet_loss(value: &mut Value) {
     }
 }
 
-/// Canonicalize JSON numbers so Go `1` and Rust `1.0` compare equal under
-/// `Value` (Go emits the integer form; we emit the float form).
-// M059: u32/i32-range integers convert to f64 exactly for canonicalization;
-// keep exact cast semantics for the pinned comparison.
 #[allow(clippy::cast_precision_loss)]
 fn normalize_numbers(value: &mut Value) {
     match value {
@@ -290,9 +269,6 @@ async fn both(
     corpus.check(name, &oracle, &ours);
 }
 
-/// Strip the bind address from comparison: each server binds its own
-/// disjoint ephemeral port and reports the actual `listen` value back,
-/// which would otherwise always differ.
 fn normalize_listen(value: &mut Value) {
     match value {
         Value::Array(items) => {
@@ -332,7 +308,6 @@ fn assert_listen(body: &[u8], port: u16) {
     }
 }
 
-/// Start a local echo upstream and return its address.
 async fn echo_upstream() -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -360,9 +335,6 @@ async fn echo_upstream() -> SocketAddr {
 }
 
 #[tokio::test]
-// M059: pinned post-v2.12 differential corpus must stay byte-identical;
-// keep exact cast/float semantics and single-test coverage instead of
-// splitting or reworking the stochastic comparators.
 #[allow(
     clippy::too_many_lines,
     clippy::cast_possible_truncation,
@@ -390,9 +362,6 @@ async fn post_v212_packet_loss_differential() {
     let (oracle_base, ours_base) = (oracle.base.clone(), ours.base.clone());
     let mut corpus = Corpus::new();
 
-    // The snapshot profile intentionally changes /version from `2.12.0`
-    // to `git`; the corpus asserts structural agreement via the
-    // oracle-vs-ours comparison below, not byte identity.
     both(
         &mut corpus,
         "version",
@@ -423,7 +392,6 @@ async fn post_v212_packet_loss_differential() {
     assert_listen(&ours_created.body, u_port);
     corpus.check("create", &oracle_created, &ours_created);
 
-    // Exact API edges.
     let create = |name: &str, lr: f64, co: f64| {
         json!({
             "name": name,
@@ -465,9 +433,6 @@ async fn post_v212_packet_loss_differential() {
     )
     .await;
 
-    // Out-of-range finite attributes: status parity; both record the
-    // divergence (oracle verbatim, eggchaos clamps into [0, 1]). The
-    // body is normalized by `normalize_packet_loss`.
     {
         let body = create("d-oor", 1.5, -0.5);
         let oracle = call("POST", &oracle_base, "/proxies/pl/toxics", Some(&body)).await;
@@ -475,7 +440,6 @@ async fn post_v212_packet_loss_differential() {
         corpus.check("packet_loss-out-of-range", &oracle, &ours);
     }
 
-    // Mixed integer JSON forms.
     both(
         &mut corpus,
         "packet_loss-mixed-int",
@@ -487,7 +451,6 @@ async fn post_v212_packet_loss_differential() {
     )
     .await;
 
-    // Wrong JSON type: status parity (both reject with 400).
     {
         let body = json!({
             "name": "d-bad",
@@ -502,7 +465,6 @@ async fn post_v212_packet_loss_differential() {
         corpus.check_status_only("packet_loss-bad-type", &oracle, &ours);
     }
 
-    // Empty name auto-fills `<type>_<stream>`.
     both(
         &mut corpus,
         "packet_loss-empty-name",
@@ -523,7 +485,6 @@ async fn post_v212_packet_loss_differential() {
     )
     .await;
 
-    // Read back the typical toxic; both must round-trip attributes.
     both(
         &mut corpus,
         "packet_loss-get",
@@ -535,7 +496,6 @@ async fn post_v212_packet_loss_differential() {
     )
     .await;
 
-    // Update correlation-only; existing loss_rate must persist.
     {
         let body = json!({
             "attributes": {"correlation": 0.5}
@@ -558,7 +518,6 @@ async fn post_v212_packet_loss_differential() {
         corpus.check("packet_loss-update-correlation", &oracle, &ours);
     }
 
-    // List toxics.
     both(
         &mut corpus,
         "packet_loss-list",
@@ -570,8 +529,6 @@ async fn post_v212_packet_loss_differential() {
     )
     .await;
 
-    // Data-plane fixtures are independent from API CRUD above, so none of
-    // the CRUD toxics can affect the exact edge probes.
     let upstream = echo_upstream().await;
     let payload: Vec<u8> = (0..128 * 1024).map(|n| (n % 251) as u8).collect();
     async fn fixture(
@@ -725,7 +682,6 @@ async fn post_v212_packet_loss_differential() {
     corpus.correlation_passed = 1;
     corpus.observations.push(format!("correlation probes={BURST_PROBES} previous_drop_bucket_min={BURST_MIN_BUCKET} gap_floor={BURST_GAP_FLOOR} oracle_gap={oracle_gap:.4} eggchaos_gap={ours_gap:.4}"));
 
-    // Drop unused locals.
     let () = ();
 
     let summary = json!({
@@ -754,10 +710,6 @@ async fn post_v212_packet_loss_differential() {
     );
 }
 
-/// Connect to the proxy, send `payload`, drain until EOF / timeout, and
-/// return how many bytes were received.
-// M059: EOF/timeout drain treats `Ok(0)` and `Err` identically by design;
-// keep the explicit arms for oracle-readable control flow.
 #[allow(clippy::match_same_arms)]
 async fn forward_one(addr: SocketAddr, payload: &[u8]) -> Vec<u8> {
     let connect = tokio::net::TcpStream::connect(addr).await;
@@ -790,10 +742,6 @@ async fn forward_one(addr: SocketAddr, payload: &[u8]) -> Vec<u8> {
     received
 }
 
-/// Probe one persistent connection with fixed-size tagged chunks. The marker
-/// lets later replies be identified even when an earlier chunk was dropped.
-// M059: 32 KiB probe buffers and `sequence as u8` tagging are pinned by the
-// correlation comparator; keep exact stack/cast semantics.
 #[allow(clippy::large_stack_arrays, clippy::cast_possible_truncation)]
 async fn correlation_outcomes(addr: SocketAddr, count: usize) -> Vec<bool> {
     let mut stream = tokio::net::TcpStream::connect(addr)
@@ -853,10 +801,6 @@ async fn correlation_outcomes(addr: SocketAddr, count: usize) -> Vec<bool> {
     outcomes
 }
 
-/// P(drop[n] | drop[n-1]) - P(drop[n] | pass[n-1]); false entries are
-/// passed probes. The bucket bound is part of the predeclared comparator.
-// M059: bucket counts fit the predeclared 512-probe comparator; f64 division
-// keeps exact stochastic-comparison semantics.
 #[allow(clippy::cast_precision_loss)]
 fn conditional_drop_gap(passed: &[bool], minimum_bucket: usize) -> f64 {
     let mut dropped_after_drop = 0usize;

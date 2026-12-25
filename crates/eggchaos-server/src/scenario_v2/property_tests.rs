@@ -1,7 +1,4 @@
-//! Property-based tests for the v2 compiler.
-//!
-//! These tests do not assert specific digests; they assert that the
-//! compiler satisfies invariants required by ADR 004:
+//! Property tests for the Scenario V2 compiler.
 
 use eggchaos_core::{FaultId, FaultKind, FaultSpec, LatencyConfig, Probability};
 use proptest::prelude::*;
@@ -130,11 +127,6 @@ proptest! {
 
     #[test]
     fn compile_is_pure(source in arb_schedule(2, false)) {
-        // The proptest surface can produce structurally valid sources
-        // whose action bodies fail FaultPlan / DatagramPlan validation
-        // (e.g. duplicate fault ids). When that happens, the compiler
-        // deterministically rejects both calls — both rejections are
-        // equivalent for purity purposes.
         let a = compile_schedule(&source);
         let b = compile_schedule(&source);
         match (a, b) {
@@ -150,7 +142,6 @@ proptest! {
     }
 
     #[test]
-    // M059: trial index is bounded to 0..4; the `u64` cast cannot lose sign.
     #[allow(clippy::cast_sign_loss)]
     fn fingerprint_changes_with_seed(seed in 0u64..=u64::from(u32::MAX)) {
         let mut runner = proptest::test_runner::TestRunner::default();
@@ -158,9 +149,6 @@ proptest! {
             .new_tree(&mut runner)
             .expect("shrink")
             .current();
-        // The generator can emit action bodies that fail FaultPlan
-        // validation (e.g. duplicate fault ids); those cases exercise
-        // rejection elsewhere, so assume a compilable schedule here.
         prop_assume!(compile_schedule(&s).is_ok());
         let mut prev: Option<[u8; 32]> = None;
         for trial in 0..4 {
@@ -186,12 +174,7 @@ proptest! {
             );
             assert_eq!(compiled.compiler_semantics_version, COMPILER_SEMANTICS_VERSION);
         } else {
-            // The proptest surface can produce structurally valid
-            // sources whose action bodies fail FaultPlan /
-            // DatagramPlan validation (e.g. duplicate fault ids)
-            // or exceed the compiled-event ceiling. Both
-            // rejection modes are expected and count as valid
-            // outcomes. Anything else would panic.
+            // Invalid generated schedules may be rejected during compilation.
         }
     }
 }

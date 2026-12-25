@@ -1,9 +1,4 @@
-//! Scenario v2 source/compiler/fingerprint tests.
-//!
-//! These tests pin the deterministic expansion of v2 sources, the
-//! versioned canonical SHA-256 fingerprint, the v2 namespace
-//! derivation, and that JSON/TOML semantic equivalence produce
-//! byte-identical fingerprints.
+//! Scenario V2 source, compiler, and fingerprint tests.
 
 use eggchaos_core::{
     derive_schedule_policy_seed, DatagramFaultKind, DatagramFaultSpec, Direction, FaultId,
@@ -196,8 +191,6 @@ fn equal_offset_events_preserve_source_order() {
 }
 
 #[test]
-// M059: repeat indices are bounded by the 6-event expansion; `u32` casts
-// cannot truncate.
 #[allow(clippy::cast_possible_truncation)]
 fn finite_repeat_expands_in_source_order() {
     let source = ScenarioScheduleV2 {
@@ -236,10 +229,6 @@ fn finite_repeat_expands_in_source_order() {
         }),
     };
     let compiled = expand(&source);
-    // Lead-in: 1 event @ 0 (cursor advances 0 -> 100)
-    // Iteration 1: hold @ 100 (cursor -> 300), release @ 300 (cursor -> 600)
-    // Iteration 2: hold @ 600 (cursor -> 800), release @ 800 (cursor -> 1100)
-    // Iteration 3: hold @ 1100 (cursor -> 1300), release @ 1300 (cursor -> 1600)
     let offsets: Vec<u64> = compiled.events.iter().map(|e| e.offset_ns).collect();
     assert_eq!(offsets, vec![0, 100, 300, 600, 800, 1_100, 1_300]);
     let phases: Vec<CompiledPhaseIdentity> = compiled.events.iter().map(|e| e.phase).collect();
@@ -313,7 +302,6 @@ fn empty_phase_is_rejected() {
 #[test]
 fn duration_overflow_is_rejected() {
     let mut source = minimal_schedule();
-    // Construct the largest single phase that approaches u64::MAX.
     source.phases.push(SchedulePhaseV2 {
         name: None,
         duration_ns: u64::MAX,
@@ -351,9 +339,6 @@ fn repeat_count_out_of_range_is_rejected() {
 
 #[test]
 fn bound_ceiling_exactly_succeeds_and_one_more_fails() {
-    // Construct a valid source that reaches the compiled-event
-    // ceiling. Use a repeat block with 256 phases × 4 actions,
-    // which equals exactly MAX_COMPILED_EVENTS / per_phase × per_phase.
     let per_phase = 4usize;
     let phases_per_iteration = MAX_COMPILED_EVENTS / per_phase;
     assert_eq!(MAX_COMPILED_EVENTS % per_phase, 0);
@@ -388,8 +373,6 @@ fn bound_ceiling_exactly_succeeds_and_one_more_fails() {
     let compiled = compile_schedule(&source).expect("ceiling compiles");
     assert_eq!(compiled.events.len(), MAX_COMPILED_EVENTS);
 
-    // Adding one more action (anywhere) should make the ceiling
-    // reject the compile.
     let repeat = source.repeat.as_mut().expect("repeat");
     repeat
         .phases
@@ -508,34 +491,29 @@ fn fingerprint_changes_when_semantics_change() {
     let compiled_a = expand(&source);
     let hex_a = fingerprint_hex(&compiled_fingerprint(&compiled_a));
 
-    // Change isolation mode.
     source.isolation = IsolationPolicyV2::Live;
     let compiled_b = expand(&source);
     let hex_b = fingerprint_hex(&compiled_fingerprint(&compiled_b));
     assert_ne!(hex_a, hex_b, "isolation must change fingerprint");
 
-    // Change cleanup mode.
     source.isolation = IsolationPolicyV2::Strict;
     source.cleanup = CleanupPolicyV2::Leave;
     let compiled_c = expand(&source);
     let hex_c = fingerprint_hex(&compiled_fingerprint(&compiled_c));
     assert_ne!(hex_a, hex_c, "cleanup must change fingerprint");
 
-    // Change seed.
     source.cleanup = CleanupPolicyV2::RestoreInitial;
     source.seed = 8;
     let compiled_d = expand(&source);
     let hex_d = fingerprint_hex(&compiled_fingerprint(&compiled_d));
     assert_ne!(hex_a, hex_d, "seed must change fingerprint");
 
-    // Change execution_key.
     source.seed = 7;
     source.execution_key = 12;
     let compiled_e = expand(&source);
     let hex_e = fingerprint_hex(&compiled_fingerprint(&compiled_e));
     assert_ne!(hex_a, hex_e, "execution_key must change fingerprint");
 
-    // Phase name change must NOT change the fingerprint.
     source.execution_key = 11;
     source.phases[0].name = Some("different-label".into());
     let compiled_f = expand(&source);
@@ -569,8 +547,6 @@ fn canonical_encoding_excludes_run_id_and_source_path() {
     let text = String::from_utf8(encoded).expect("utf-8");
     assert!(!text.contains("run_id"));
     assert!(!text.contains("schedule-fingerprint-v2"));
-    // Plus the public schedule-fingerprint label, not present.
-    // The encoding itself must contain the deterministic spine.
     assert!(text.contains("isolation=strict"));
     assert!(text.contains("cleanup=restore-initial"));
     assert!(text.contains("seed=7"));
@@ -584,9 +560,6 @@ fn fingerprint_differs_across_equivalent_semantic_shifts() {
     let baseline_compiled = expand(&baseline);
     let baseline_hex = fingerprint_hex(&compiled_fingerprint(&baseline_compiled));
 
-    // Add a phase at the same offset but later in source order than
-    // baseline actions. The compiler binds offsets to source order so
-    // this changes the fingerprint.
     let mut shifted = baseline.clone();
     shifted.phases.insert(
         0,
@@ -643,9 +616,6 @@ fn json_and_toml_source_form_yield_identical_fingerprint() {
     let json_compiled = compile_schedule(&json_source).expect("json compile");
     let json_hex = fingerprint_hex(&compiled_fingerprint(&json_compiled));
 
-    // TOML authoring form with the same semantic content. The TOML
-    // boundary owns integer-nanosecond durations so the source model
-    // receives identical integer values regardless of the wire format.
     let toml_text = r#"
         version = 2
         seed = 7
@@ -681,17 +651,12 @@ fn json_and_toml_source_form_yield_identical_fingerprint() {
         "JSON and TOML must produce the same fingerprint"
     );
 
-    // Canonical JSON round-trip preserves the source for follow-on
-    // apply. The wire DTO is the serialization layer; the internal
-    // model carries the same fields but emits the enum variants
-    // without the kebab-case `type` tag. Test the wire DTO path.
     let dto = ScenarioScheduleV2Dto::from(json_source.clone());
     let canonical = serde_json::to_string(&dto).expect("canonical");
     let reparsed = ScenarioScheduleV2Dto::from_json_str(&canonical).expect("reparse");
     let recompiled = compile_schedule(&reparsed).expect("recompile");
     assert_eq!(recompiled, json_compiled);
 
-    // The phase dto must also refuse unknown fields.
     let result: Result<ScenarioPhaseV2Dto, _> = serde_json::from_value(serde_json::json!({
         "duration_ns": 0, "actions": [], "phantom": true
     }));
@@ -705,14 +670,10 @@ fn v2_namespace_derivation_is_run_id_independent() {
     let digest_a = compiled_fingerprint(&compiled);
     let namespace_a = derive_schedule_policy_seed(source.seed, source.execution_key, digest_a, 0);
 
-    // A different run_id must have zero effect on the derivation.
     let namespace_b_with_run_id =
         derive_schedule_policy_seed(source.seed, source.execution_key, digest_a, 0);
     assert_eq!(namespace_a, namespace_b_with_run_id);
 
-    // Sensitivity: changing the seed or execution_key or fingerprint
-    // or event index must change the namespace; the helper does not
-    // depend on a run_id parameter.
     let alt_source = ScenarioScheduleV2 {
         seed: 8,
         ..source.clone()
@@ -725,15 +686,10 @@ fn v2_namespace_derivation_is_run_id_independent() {
 }
 
 #[test]
-// M059: fingerprint index is bounded to 0..32; `u8` casts cannot truncate.
-// Golden seed-derivation vectors below must not change.
 #[allow(clippy::cast_possible_truncation)]
 fn schedule_seed_derivation_matches_documented_vector() {
     use eggchaos_core::derive_schedule_policy_seed;
     let fingerprint: [u8; 32] = std::array::from_fn(|i| (i as u8).wrapping_mul(7));
-    // Recompute the documented vector values; if both
-    // `derive_schedule_policy_seed` and the test agree, the helper is
-    // anchored to its golden output.
     let v0 = derive_schedule_policy_seed(7, 11, fingerprint, 0);
     let v1 = derive_schedule_policy_seed(7, 11, fingerprint, 1);
     let v2 = derive_schedule_policy_seed(9, 11, fingerprint, 0);
@@ -742,7 +698,6 @@ fn schedule_seed_derivation_matches_documented_vector() {
 }
 
 #[test]
-// M059: fingerprint index is bounded to 0..32; `u8` casts cannot truncate.
 #[allow(clippy::cast_possible_truncation)]
 fn schedule_seed_derivation_keyed_on_execution_key() {
     let fingerprint: [u8; 32] = std::array::from_fn(|i| (i as u8).wrapping_mul(7));
@@ -783,7 +738,6 @@ fn phase_name_empty_string_is_rejected() {
 
 #[test]
 fn isolated_fingerprint_variants_pinned_by_golden_corpus() {
-    // Fingerprint changes require a version bump and updated golden.
     let cases: Vec<(&str, &str)> = vec![
         (
             "minimal_one_phase_stream",
@@ -824,9 +778,6 @@ fn isolated_fingerprint_variants_pinned_by_golden_corpus() {
 
 #[test]
 fn stream_and_datagram_action_types_stay_explicit() {
-    // Even though the v2 schedule imports the existing scenario
-    // actions, the action variants for stream and datagram remain
-    // distinct at the type level: there is no transport-generic union.
     let stream = ScenarioAction::SetPlan {
         proxy: "cache".into(),
         direction: Direction::Upstream,
@@ -837,7 +788,6 @@ fn stream_and_datagram_action_types_stay_explicit() {
         direction: Direction::Upstream,
         faults: vec![datagram_loss("b")],
     };
-    // Pattern match demonstrates distinct variants are still distinct.
     let discriminator = |action: &ScenarioAction| match action {
         ScenarioAction::SetPlan { .. } => "stream",
         ScenarioAction::SetDatagramPlan { .. } => "datagram",
@@ -849,12 +799,6 @@ fn stream_and_datagram_action_types_stay_explicit() {
 
 #[test]
 fn shim_re_export_scenario_action_for_compatibility() {
-    // The v2 compiler uses the existing internal `ScenarioAction` enum
-    // via the explicit wire DTOs in `native_v2`. The v1 wire form
-    // unchanged is exercised by the existing `scenario_v1_*` tests in
-    // `native.rs`. This test guards the deliberate split: v2 goes
-    // through `ScenarioActionDto`; the v1 wire form must keep matching
-    // the existing `ScenarioActionV1` kebab-case tags.
     let dto_json = r#"{"type":"remove-fault","proxy":"p","direction":"upstream","id":"x"}"#;
     let dto = crate::native_v2::ScenarioActionDto::RemoveFault {
         proxy: "p".into(),

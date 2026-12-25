@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# Smoke-test packaging and dependency publishability.
+
 set -eu
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -18,16 +20,8 @@ cargo package -p eggchaos-embed --list --allow-dirty
 cargo package -p eggchaos-cli --list --allow-dirty
 cargo build --release --locked --package eggchaos-cli
 ./scripts/release-artifact-smoke.sh
-# Order-publishability proof for dependents. A dependent's full
-# `cargo package` resolves its intra-workspace deps from the registry, so
-# it can only succeed after its predecessors publish (observed pre-
-# publication: "no matching package named eggchaos-core found"). Contents
-# are proven above via `cargo package --list` for every crate; here assert
-# that every intra-workspace path dependency carries the workspace version
-# requirement, so publishing in the documented order
-# (core -> experiment/eggfetch -> protocol -> server/toxiproxy/cli -> embed) resolves from the registry.
-# After each predecessor publishes, its dependents' full `cargo package`
-# succeeds; that post-publication check is an owner release-step action.
+# Full dependent packages resolve intra-workspace dependencies from the registry.
+# Verify version requirements so packages resolve when published in dependency order.
 python3 - <<'EOF'
 import json, subprocess, sys
 meta = json.loads(subprocess.run(

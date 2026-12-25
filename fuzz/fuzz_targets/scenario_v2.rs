@@ -3,9 +3,6 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|input: &[u8]| {
-    // JSON wire form. Any parse failure is expected; we only assert
-    // that valid JSON sources compile deterministically and reject
-    // sources that overflow the compiled-event ceiling.
     if let Ok(source) = eggchaos_server::ScenarioScheduleV2Dto::from_json_str(
         std::str::from_utf8(input).unwrap_or(""),
     ) {
@@ -26,7 +23,6 @@ fuzz_target!(|input: &[u8]| {
         }
     }
 
-    // TOML wire form. Same properties as JSON.
     if let Ok(source) = eggchaos_server::ScenarioScheduleV2Toml::from_toml_str(
         std::str::from_utf8(input).unwrap_or(""),
     ) {

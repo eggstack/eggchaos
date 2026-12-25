@@ -1,23 +1,8 @@
 #!/usr/bin/env sh
-# M047 stream benchmark wrapper: injects shared provenance into the
-# stdout case report and stderr probe report via EGGCHAOS_BENCH_PROVENANCE_JSON.
-#
-# Console default (developer exploratory):
-#   ./scripts/benchmark.sh
-#
-# Canonical retained-evidence artifact mode (both documents retained):
-#   EGGCHAOS_STREAM_BENCH_OUTPUT=qualification/performance/<stream>.json \
-#   EGGCHAOS_STREAM_PROBE_OUTPUT=qualification/performance/<probes>.json \
-#   ./scripts/benchmark.sh
-# With only EGGCHAOS_STREAM_BENCH_OUTPUT set, stdout goes to the file and
-# probes stay on stderr.
-#
-# Authoritative guard:
-#   EGGCHAOS_BENCH_REQUIRE_CLEAN=1 ./scripts/benchmark.sh
-#   ./scripts/benchmark.sh --require-clean
-# Dirty source state fails before benchmark execution in this mode.
-# Without it, dirty runs proceed but are marked authoritative:false with a
-# source fingerprint plus a stderr warning (exploratory, not exact-candidate).
+# Stream benchmark wrapper; injects shared provenance into case/probe reports.
+# Artifact mode: set EGGCHAOS_STREAM_BENCH_OUTPUT and/or EGGCHAOS_STREAM_PROBE_OUTPUT.
+# EGGCHAOS_BENCH_REQUIRE_CLEAN=1 or --require-clean refuses dirty trees; otherwise
+# dirty runs proceed marked authoritative:false with a warning.
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

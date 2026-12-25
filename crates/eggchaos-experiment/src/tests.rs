@@ -1,4 +1,4 @@
-//! M030 shared-epoch, target, and lifecycle tests.
+//! Shared-epoch, target, and lifecycle tests.
 
 use std::num::NonZeroU64;
 use std::time::Duration;
@@ -183,7 +183,6 @@ async fn prepare_publishes_nothing_and_counts_touched_resources() {
     assert_eq!(prepared.touched_resource_count(), 2);
     assert_eq!(prepared.compiled().events.len(), 2);
     assert!(!prepared.fingerprint_hex().is_empty());
-    // Dropping a prepared experiment publishes nothing and spawns nothing.
     drop(prepared);
 }
 
@@ -197,7 +196,6 @@ async fn start_gate_shares_one_epoch() {
     let second = gate.start();
     assert_eq!(first, second, "epoch is captured exactly once");
     assert_eq!(waiter.await_epoch().await, first);
-    // Late waiters resolve immediately from retained state.
     assert_eq!(gate.waiter().await_epoch().await, first);
 }
 
@@ -271,9 +269,6 @@ async fn paused_time_events_fire_without_drift() {
             .await;
         (outcome, events)
     });
-    // Let the driver register its first deadline before advancing: the
-    // 0-offset event applies at the epoch, then each 1s step fires
-    // exactly one deadline with no drift.
     tokio::task::yield_now().await;
     tokio::time::advance(Duration::from_secs(1)).await;
     tokio::task::yield_now().await;
@@ -283,8 +278,6 @@ async fn paused_time_events_fire_without_drift() {
     let (outcome, events) = driver.await.unwrap();
     assert_eq!(outcome.status, ScheduleRunStatus::Completed);
     assert_eq!(events.len(), 3);
-    // Sparse 1s/2s deadlines fire exactly at epoch-relative offsets:
-    // no drift accumulation, compiled order preserved.
     assert_eq!(events[0].scheduled_offset_ns, 0);
     assert_eq!(events[1].scheduled_offset_ns, 1_000_000_000);
     assert_eq!(events[2].scheduled_offset_ns, 2_000_000_000);
@@ -397,7 +390,6 @@ async fn cancel_while_sleeping_is_prompt() {
     .expect("cancellation must wake the deadline sleep promptly");
     assert_eq!(outcome.status, ScheduleRunStatus::Cancelled);
     assert_eq!(outcome.applied, 1);
-    // Leave cleanup records NotRequested without publishing.
     assert_eq!(outcome.cleanup.resources.len(), 1);
     assert_eq!(
         outcome.cleanup.resources[0].outcome,
@@ -423,8 +415,6 @@ async fn strict_external_move_conflicts_without_overwrite() {
     let prepared = PreparedExperiment::prepare(&source, target.clone())
         .await
         .unwrap();
-    // External move between preparation and start: the run must fail on
-    // the next affected event and cleanup must not clobber it.
     let external = FaultPlan::new(vec![fault(
         "ext",
         FaultKind::Disconnect(DisconnectConfig {
@@ -501,8 +491,6 @@ async fn live_mode_observes_current_state() {
         .run_from_epoch(gate.epoch().unwrap(), token, &mut events)
         .await;
     assert_eq!(outcome.status, ScheduleRunStatus::Completed);
-    // Live mode based the event on the current generation (2), so the
-    // run published generation 3 rather than conflicting.
     let snapshot = target.snapshot(&resource).await.unwrap();
     assert_eq!(snapshot.generation, 3);
     assert_eq!(events[0].upstream_generation, 3);
@@ -632,8 +620,6 @@ async fn run_with_workload_shares_epoch_with_caller() {
         .run_with_workload(token, &mut events, |epoch| async move { epoch })
         .await;
     assert_eq!(outcome.status, ScheduleRunStatus::Completed);
-    // The 0-offset event applied at the shared epoch: schedule and
-    // caller observed the same clock.
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].scheduled_offset_ns, 0);
     assert!(events[0].applied_elapsed_ns < 5_000_000_000);
@@ -729,8 +715,6 @@ async fn stream_target_from_policies_registers_one_resource() {
         .await
         .unwrap();
     assert_eq!(target.global_generation(), 1);
-    // Publishing a datagram plan to a stream-only target is a typed
-    // failure, never a silent translation.
     let error = target
         .publish(&resource, 2, TargetPlan::Datagram(empty_datagram_plan()), 3)
         .await

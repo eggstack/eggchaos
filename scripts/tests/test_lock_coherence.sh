@@ -1,19 +1,4 @@
 #!/usr/bin/env sh
-# M059 regression: lockfile-coherence guard.
-#
-# Proves `scripts/check_lock_coherence.py` still enforces both
-# invariants across the four committed Cargo lockfiles:
-# - inline fixture passes (coherent passes; first-party drift fails;
-#   inherited drift fails for every sibling; directly-declared and
-#   absent crates do not false-positive);
-# - a realistic drift derived from the real manifests is caught by the
-#   inherited-drift check, and the same tree without the drift passes;
-# - real-tree --check passes;
-# - wiring is intact: `scripts/check.sh` invokes this test script and
-#   the `language-clients` CI job invokes the bare --check, so
-#   removing either still trips the other.
-#
-# Stdlib Python + POSIX sh only; well under one second.
 set -eu
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -24,15 +9,10 @@ WORKFLOW="$REPO_ROOT/.github/workflows/ci.yml"
 CHECK_SH="$REPO_ROOT/scripts/check.sh"
 [ -f "$GUARD" ] || fail "missing guard: $GUARD"
 
-# 1. Inline fixture: every invariant fires, and only where it should.
 python3 "$GUARD" --fixture || fail "fixture self-test failed"
 
-# 2. Real-tree check: all four lockfiles agree.
 python3 "$GUARD" --check || fail "real-tree --check failed"
 
-# 3. Realistic negative: downgrade one workspace-inherited crate in a
-#    sibling lockfile of a copy of the real tree. The guard must fail
-#    closed, and the untouched copy must pass.
 python3 - "$GUARD" "$REPO_ROOT" <<'PY' || fail "inherited-drift negative test misfired"
 import importlib.util
 import re
@@ -94,11 +74,8 @@ with tempfile.TemporaryDirectory() as tmp:
 print("inherited-drift negative test ok")
 PY
 
-# 4. Wiring: this test script must run from scripts/check.sh ...
 grep -q "test_lock_coherence\.sh" "$CHECK_SH" \
   || fail "scripts/check.sh must invoke test_lock_coherence.sh"
-# ... and the bare --check independently in one existing CI job
-# (language-clients), so removing the local check still trips CI.
 [ -f "$WORKFLOW" ] || fail "missing workflow: $WORKFLOW"
 if ! awk '
     /^  language-clients:$/ { in_job=1; next }
@@ -108,7 +85,6 @@ if ! awk '
 ' "$WORKFLOW"; then
     fail "language-clients job must invoke check_lock_coherence.py --check"
 fi
-# No dedicated CI job for lock coherence (one authority, no new job).
 if grep -q "^  lock-coherence:" "$WORKFLOW"; then
     fail "must not add a dedicated lock-coherence CI job"
 fi

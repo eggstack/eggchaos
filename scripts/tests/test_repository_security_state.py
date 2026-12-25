@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdlib fixture tests for the manual M064 repository-settings readback."""
+"""Fixture tests for repository security settings readback."""
 
 from __future__ import annotations
 

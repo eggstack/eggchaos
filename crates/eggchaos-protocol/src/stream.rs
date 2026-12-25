@@ -1,10 +1,5 @@
 //! Stable native `/v1` stream, proxy, and Scenario V1 wire DTOs.
-//!
-//! This module owns the JSON contract: field spellings, defaults, units,
-//! bounds, discriminators, and unknown-field rejection. Conversions land
-//! only on `eggchaos-core` semantic types. Runtime assembly (`ProxySpec`,
-//! live policies, listener ownership) stays in `eggchaos-server`, which
-//! re-exports these DTOs for source compatibility.
+//! Conversions target core types; runtime assembly belongs to the server.
 use std::{
     net::SocketAddr,
     num::{NonZeroU64, NonZeroUsize},
@@ -169,7 +164,6 @@ impl NativeProxyPatchV1 {
 }
 
 /// Explicit fault behavior schema. Time values are integer nanoseconds.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
@@ -200,7 +194,7 @@ pub enum FaultKindV1 {
         #[serde(default = "default_limit_bytes")]
         bytes: u64,
     },
-    /// Delay write shutdown.
+    /// Delay write shutdown by the specified nanoseconds.
     #[serde(rename = "slow-close")]
     SlowClose { delay_ns: u64 },
     /// Split writes into slices.
@@ -219,13 +213,9 @@ pub enum FaultKindV1 {
         #[serde(default)]
         hard_reset: bool,
     },
-    /// Deterministic userspace stream-chunk loss (ADR 007 / M037).
-    ///
-    /// Loss is decided in fixed 32 KiB logical chunks keyed to the absolute
-    /// accepted stream offset, so identical byte streams decide identically
-    /// under any caller write fragmentation. `correlation` raises the drop
-    /// probability after the previous chunk was dropped (capped at 1).
-    /// This is userspace stream-chunk loss, not IP/TCP packet loss.
+    /// Deterministic userspace loss in fixed 32 KiB logical chunks, independent
+    /// of write fragmentation; not IP/TCP packet loss. `loss_rate` is the chunk
+    /// drop probability and `correlation` controls adjacent decisions.
     StreamLoss { loss_rate: f64, correlation: f64 },
 }
 
@@ -317,7 +307,7 @@ impl FaultKindV1 {
     }
 
     /// Build the wire fault from its core semantic form, saturating durations.
-    // M059: saturating `u128`-to-`u64` cast is exact because the value is clamped to `u64::MAX` by `.min()` above.
+    // The clamped nanosecond value fits in `u64`.
     #[allow(clippy::cast_possible_truncation)]
     pub fn from_core(kind: FaultKind) -> Self {
         let ns = |duration: Duration| duration.as_nanos().min(u128::from(u64::MAX)) as u64;
@@ -484,9 +474,6 @@ pub struct NativeProxyViewV1 {
     pub seed: u64,
 }
 
-// Assembled by `eggchaos-server` from its runtime proxy view; the field
-// layout above is the contract.
-
 /// Runtime tuning passed to `ServiceBuilder` from schema-v1 configuration.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -509,7 +496,6 @@ pub struct RuntimeConfigV1 {
 }
 
 /// Global limits for the separate datagram resource family.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -553,9 +539,6 @@ impl Default for DatagramRuntimeConfigV1 {
         }
     }
 }
-
-// Assembled into `DatagramRuntimeLimits` by the `eggchaos-server` adapter;
-// the field layout and defaults above are the contract.
 
 const fn default_global_connections() -> usize {
     1024
@@ -660,7 +643,6 @@ pub struct ScenarioEventV1 {
 }
 
 /// Supported scenario action schema.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
@@ -926,7 +908,6 @@ impl ScenarioRunV1 {
 }
 
 /// Explicit native schema for one datagram fault stage.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -938,7 +919,6 @@ pub struct DatagramFaultSpecV1 {
 }
 
 /// Versioned datagram fault vocabulary. Durations are integer nanoseconds.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
@@ -951,11 +931,11 @@ pub enum DatagramFaultKindV1 {
     },
     /// Drop the datagram according to the plan probability.
     Loss,
-    /// Emit extra copies of the datagram.
+    /// Emit `additional_copies` extra copies of the datagram.
     Duplicate { additional_copies: u8 },
-    /// Hold and re-emit the datagram after a delay.
+    /// Hold the datagram for `hold_ns` before re-emitting it.
     Reorder { hold_ns: u64 },
-    /// Corrupt payload bytes in place.
+    /// Corrupt `bytes` payload bytes in place.
     PayloadCorrupt { bytes: u64 },
     /// Rate-limit datagram emission with a token bucket.
     Bandwidth {
@@ -999,8 +979,7 @@ impl DatagramFaultKindV1 {
         })
     }
 
-    // M059: by-value keeps symmetry with `FaultKindV1::from_core` and avoids ref churn at the single call site; all fields are `Copy`.
-    // M059: saturating `u128`-to-`u64` cast is exact because the value is clamped to `u64::MAX` by `.min()`.
+    // The clamped nanosecond value fits in `u64`.
     #[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
     fn from_core(kind: DatagramFaultKind) -> Self {
         let ns = |duration: Duration| duration.as_nanos().min(u128::from(u64::MAX)) as u64;
@@ -1042,7 +1021,6 @@ impl DatagramFaultSpecV1 {
 }
 
 /// Add one datagram fault to a proxy direction.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize)]
 pub struct DatagramFaultUpsertV1 {
@@ -1096,7 +1074,6 @@ impl From<DatagramFaultSpec> for DatagramFaultSpecV1 {
 }
 
 /// Explicit datagram proxy create schema for `/v1`.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1227,7 +1204,6 @@ impl NativeDatagramProxyRequestV1 {
 }
 
 /// Enable or disable a datagram listener without changing its definition.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1259,7 +1235,6 @@ impl NativeDatagramProxyPatchV1 {
 }
 
 /// Patch one datagram fault's probability or behavior.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1292,7 +1267,6 @@ impl DatagramFaultPatchV1 {
 }
 
 /// Stable v1 representation of per-direction datagram evidence.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NativeDatagramEvidenceV1 {
@@ -1346,7 +1320,6 @@ impl From<eggchaos_core::DatagramEvidence> for NativeDatagramEvidenceV1 {
 }
 
 /// Explicit datagram proxy view DTO.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NativeDatagramProxyViewV1 {
@@ -1370,10 +1343,7 @@ pub struct NativeDatagramProxyViewV1 {
     pub association_setup_failures: u64,
 }
 
-// Assembled by `eggchaos-server` from its runtime datagram proxy view.
-
 /// Explicit datagram association evidence DTO. Payloads are never captured.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NativeDatagramAssociationViewV1 {
@@ -1394,8 +1364,6 @@ pub struct NativeDatagramAssociationViewV1 {
     pub upstream_evidence: NativeDatagramEvidenceV1,
     pub downstream_evidence: NativeDatagramEvidenceV1,
 }
-
-// Assembled by `eggchaos-server` from its runtime association snapshot.
 
 #[cfg(test)]
 mod tests {

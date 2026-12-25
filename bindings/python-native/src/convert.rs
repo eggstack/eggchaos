@@ -1,7 +1,4 @@
 //! Pure conversion, validation, and lifecycle helpers for the binding.
-//!
-//! This module contains no PyO3 macro expansions, so the compiler
-//! enforces it as unsafe-free (see the crate-root FFI safety note).
 #![deny(unsafe_code)]
 
 use pyo3::exceptions::PyValueError;

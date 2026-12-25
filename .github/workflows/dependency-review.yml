@@ -1,8 +1,6 @@
 name: Dependency review
 
-# M059: PR dependency review with an explicit vulnerability failure
-# threshold. License authority stays in cargo-deny (deny.toml); this
-# workflow carries no license allow-list to avoid a second authority.
+# cargo-deny remains the sole license-policy authority.
 permissions:
   contents: read
 

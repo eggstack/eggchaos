@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# M033 cross-language qualification: real loopback server + equivalent
-# Python (sync/async) and TypeScript flows, then package artifact builds.
+# Cross-language qualification: real loopback server, equivalent Python and
+# TypeScript flows, then package artifact builds.
 set -eu
 cargo build -p eggchaos-cli --locked
 WORK="$(mktemp -d)"
@@ -41,10 +41,7 @@ SERVER_PID=$!
 AUTH_PID=$!
 ADMIN=""
 for _ in $(seq 1 100); do
-  # M059: require a complete admin=IP:PORT match. The server log is
-  # read while the server is still writing it, so a bare `admin=`
-  # prefix match could capture a torn line without port digits; the
-  # loop then keeps polling instead of locking in a portless address.
+  # Match full admin=IP:PORT so a torn log line cannot yield a portless address.
   ADMIN="$(grep -oE 'admin=127\.0\.0\.1:[0-9]+' "$WORK/server.log" | tail -1 | cut -c7- || true)"
   if [ -n "$ADMIN" ]; then break; fi
   sleep 0.1

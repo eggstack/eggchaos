@@ -1,14 +1,5 @@
-//! Consumer-neutral policy publication target.
-//!
-//! The Scenario V2 driver publishes through this narrow contract instead
-//! of a concrete state store. The standalone server adapts its
-//! `ControlState`; embedded harnesses adapt in-process `LivePolicy`
-//! pairs (see [`crate::StreamPolicyTarget`]). Both share one driver
-//! with identical strict/live and cleanup semantics.
-//!
-//! The contract exposes no payload bytes and no consumer product model.
-//! Unsupported transport families fail explicitly; they are never
-//! silently skipped or translated into another transport.
+//! Consumer-neutral policy publication contract for Scenario v2.
+//! Unsupported transport families fail explicitly rather than being translated.
 
 use eggchaos_core::{DatagramPlan, Direction, FaultPlan};
 
@@ -115,11 +106,8 @@ impl TargetError {
     }
 }
 
-/// Narrow publication contract the Scenario V2 driver requires.
-///
-/// Implementations must not hold locks across schedule sleeps; the
-/// driver awaits deadlines between calls, so each method should lock
-/// only for its own snapshot or publication step.
+/// Publication contract used by the Scenario v2 driver.
+/// Implementations must not hold target locks across schedule sleeps.
 pub trait PolicyTarget: Send + Sync + 'static {
     /// Which transport families this target implements.
     fn capabilities(&self) -> TargetCapabilities;

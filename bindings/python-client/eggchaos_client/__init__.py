@@ -1,9 +1,4 @@
-"""Native control client for eggchaos.
-
-Remote control over the versioned `/v1` JSON contract (plus Prometheus
-text on `/metrics`). Derived from the M032 OpenAPI authority; see
-`eggchaos_client._generated` for the operation table.
-"""
+"""Remote control over eggchaos's `/v1` JSON and Prometheus `/metrics` contracts."""
 
 from .async_client import AsyncClient
 from .client import Client

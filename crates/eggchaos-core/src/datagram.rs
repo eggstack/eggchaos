@@ -144,12 +144,6 @@ impl DatagramPlan {
         let mut ids = HashSet::new();
         let mut maximum_candidates = 1u64;
         for f in &self.faults {
-            if f.id.as_str().is_empty() || f.id.as_str().len() > 128 {
-                return Err("fault id must be 1..=128 bytes");
-            }
-            if Probability::new(f.probability.get()).is_err() {
-                return Err("probability must be finite and within 0..=1");
-            }
             if !ids.insert(f.id.as_str()) {
                 return Err("duplicate fault id");
             }
@@ -191,7 +185,6 @@ impl DatagramPlan {
 }
 
 /// Immutable plan generation used when a datagram enters the engine.
-// M059: engine-internal state; field invariants documented on the struct and in docs/architecture.md.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct PublishedDatagramPolicy {
@@ -249,7 +242,6 @@ impl DatagramLivePolicy {
 }
 
 /// Evidence for a direction-local datagram engine.
-// M059: engine-internal state; field invariants documented on the struct and in docs/architecture.md.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatagramEvidence {
@@ -276,7 +268,6 @@ pub struct DatagramEvidence {
 }
 
 /// A datagram ready for transport emission, preserving identity and generation.
-// M059: engine-internal state; field invariants documented on the struct and in docs/architecture.md.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatagramScheduled {
@@ -306,10 +297,7 @@ impl PartialOrd for Candidate {
         Some(self.cmp(other))
     }
 }
-/// Total deterministic scheduling order: `(release_at, ingress_ordinal,
-/// copy_index)`. Payload and generation never participate, so equal keys are
-/// impossible (`(ordinal, copy)` is unique per candidate) and heap pop order
-/// is byte-for-byte identical to the previous full-queue sort.
+/// Deterministic scheduling order: `(release_at, ingress_ordinal, copy_index)`.
 impl Ord for Candidate {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         (self.at, self.ordinal, self.copy).cmp(&(other.at, other.ordinal, other.copy))
@@ -321,10 +309,7 @@ struct Bucket {
     updated: Instant,
 }
 
-/// Admission disposition for one datagram. `Immediate` items are fully
-/// accounted (admitted, queued/high-water, then emitted) and must be sent
-/// without entering the deadline heap; `Queued` items are owned by the
-/// scheduler and surface through [`DatagramDirectionEngine::take_ready`].
+/// Admission disposition for one datagram.
 #[derive(Debug)]
 pub enum DatagramAdmission {
     /// Oversize, fully configured-loss, or fully overflowed: nothing to send.
@@ -335,11 +320,7 @@ pub enum DatagramAdmission {
     Queued,
 }
 
-/// Single-owner deterministic direction engine. Call `admit` in ingress order and
-/// `take_ready` from the embedding runtime's timer/select loop. The pending
-/// queue is a min-heap keyed by `(release_at, ingress_ordinal, copy_index)`,
-/// so deadline inspection is O(1), insertion is O(log n), and draining k
-/// ready candidates is O(k log n) with exact stable ordering.
+/// Single-owner direction engine with a deterministic min-heap scheduler.
 #[derive(Debug)]
 pub struct DatagramDirectionEngine {
     limits: DatagramQueueLimits,
@@ -402,20 +383,11 @@ impl DatagramDirectionEngine {
         n
     }
 
-    /// Admit one whole payload under one atomic policy snapshot.
+    /// Admit one payload under a single policy snapshot.
     ///
-    /// An empty plan never allocates a candidate vector and never enters the
-    /// deadline heap when the scheduler is empty: the datagram is accounted
-    /// exactly as if it had been queued and immediately drained, and is
-    /// returned as [`DatagramAdmission::Immediate`]. The same immediate path
-    /// applies to any fault combination whose candidates all carry zero
-    /// release delay while the scheduler is empty. Requiring an empty
-    /// scheduler keeps immediate emission observably identical to
-    /// queue-then-drain ordering; evidence, ingress ordinals, generation, and
-    /// seed tracking are identical on every path.
-    // M059: per-stage admission composes six fault kinds; splitting would fork the determinism contract.
+    /// When the scheduler is empty, zero-delay candidates use the immediate
+    /// path while preserving queue-then-drain evidence and ordering.
     #[allow(clippy::too_many_lines)]
-    // M059: corruption-window indices stay within the validated per-datagram bound, so truncation is exact.
     #[allow(clippy::cast_possible_truncation)]
     pub fn admit(
         &mut self,
@@ -463,11 +435,7 @@ impl DatagramDirectionEngine {
         let mut candidates = vec![(0u16, payload, Duration::ZERO)];
         let mut next_copy_index = 1u16;
         for (stage, fault) in policy.plan.faults().iter().enumerate() {
-            // M044 WP5 — size the next-stage buffer from the validated
-            // bounded amplification of this stage. Duplicate stages can
-            // emit `additional_copies + 1` outputs per input; other
-            // stages emit at most one per input. Saturating arithmetic
-            // keeps the existing 4,096 candidate hard bound intact.
+            // Size for bounded amplification: duplicate stages emit multiple outputs.
             let next_capacity = match &fault.kind {
                 DatagramFaultKind::Duplicate { additional_copies } => candidates
                     .len()
@@ -678,7 +646,7 @@ impl DatagramDirectionEngine {
         }
     }
 
-    /// Account one empty-plan candidate with copy index zero.
+    /// Account one candidate from an empty plan.
     fn emit_immediate_single(
         &mut self,
         ordinal: u64,
@@ -688,7 +656,6 @@ impl DatagramDirectionEngine {
         self.emit_immediate(ordinal, payload, generation, 0)
     }
 
-    // M059: refill/service nanos are clamped to u64::MAX before casting, so truncation is exact.
     #[allow(clippy::cast_possible_truncation)]
     fn bandwidth_delay(
         &mut self,
@@ -731,8 +698,7 @@ impl DatagramDirectionEngine {
         }
     }
 
-    /// Remove all currently due candidates in deterministic deadline/identity
-    /// order by popping the min-heap while its head is ready.
+    /// Remove candidates due by `now` in deterministic heap order.
     pub fn take_ready(&mut self, now: Instant) -> Vec<DatagramScheduled> {
         let mut out = Vec::new();
         while self.queue.peek().is_some_and(|head| head.0.at <= now) {
@@ -769,20 +735,13 @@ const fn fault_type_index(kind: &DatagramFaultKind) -> usize {
     }
 }
 
-// M059: per-second rate converts to f64 only for the 1/rate pacing term; mantissa rounding is exact for this use.
-#[allow(clippy::cast_precision_loss)]
 fn fault_delay(kind: &DatagramFaultKind, rng: &mut DeterministicRng) -> Duration {
     match kind {
         DatagramFaultKind::Delay { delay, jitter } => jittered(*delay, *jitter, rng),
         DatagramFaultKind::Reorder { hold } => *hold,
-        DatagramFaultKind::Bandwidth {
-            bytes_per_second, ..
-        } => Duration::from_secs_f64(1.0 / bytes_per_second.get() as f64),
         _ => Duration::ZERO,
     }
 }
-// M059: symmetric jitter math clamps to [0, u64::MAX] (24h validation cap keeps nanos far below i128::MAX), so wrap/truncation/sign casts are exact.
-// M059: see also docs/architecture.md datagram jitter contract.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -886,17 +845,11 @@ mod tests {
 
     #[test]
     fn deserialized_fault_ids_are_revalidated_before_policy_publication() {
-        // M049: empty fault IDs are rejected by `FaultId`'s constructor
-        // routing, so the invalid plan is caught at deserialization before
-        // it could ever be turned into a published policy. The end-to-end
-        // invariant ("no invalid plan becomes a published policy") is now
-        // strictly stronger than the pre-M049 revalidation contract.
         let err = serde_json::from_str::<DatagramPlan>(
             r#"{"faults":[{"id":"","probability":1.0,"kind":{"type":"loss"}}]}"#,
         )
         .unwrap_err();
         assert!(err.to_string().contains("1..=128"), "got {err}");
-        // Sanity: a valid plan still round-trips and publishes.
         let plan: DatagramPlan = serde_json::from_str(
             r#"{"faults":[{"id":"loss","probability":1.0,"kind":{"type":"loss"}}]}"#,
         )
@@ -1082,7 +1035,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    // M059: ingress ordinals 0..8 always fit u32; truncation is exact.
     #[allow(clippy::cast_possible_truncation)]
     async fn heap_preserves_equal_and_mixed_deadline_ordering() {
         let now = Instant::now();
@@ -1102,7 +1054,6 @@ mod tests {
                 1,
             )
         };
-        // Same deadline: heap must drain in ingress-ordinal order.
         for ordinal in 0..8u64 {
             let mut payload = vec![0u8; 4];
             payload.copy_from_slice(&(ordinal as u32).to_be_bytes());
@@ -1120,7 +1071,6 @@ mod tests {
             assert_eq!(item.ingress_ordinal, index as u64);
             assert_eq!(item.copy_index, 0);
         }
-        // Mixed deadlines: earlier release drains first regardless of ingress.
         assert!(matches!(
             e.admit(Instant::now(), Bytes::from_static(b"slow"), &hold(2)),
             DatagramAdmission::Queued
@@ -1169,7 +1119,6 @@ mod tests {
             e.admit(now, Bytes::from_static(b"ab"), &delayed),
             DatagramAdmission::Queued
         ));
-        // Two queued bytes plus two more exceed the three-byte bound.
         assert!(matches!(
             e.admit(now, Bytes::from_static(b"cd"), &delayed),
             DatagramAdmission::Consumed
@@ -1244,8 +1193,6 @@ mod tests {
         assert_eq!(reference.admitted_datagrams, 2);
         assert_eq!(reference.emitted_datagrams, 1);
         assert_eq!(reference.queued_datagrams, 1);
-        // The immediately emitted datagram carries identical identity and
-        // generation to its queued-then-drained counterpart.
         assert_eq!(drained[0].ingress_ordinal, 1);
         assert_eq!(drained[0].generation, 9);
     }
@@ -1266,8 +1213,6 @@ mod tests {
         )
         .unwrap();
         let empty = policy(DatagramPlan::empty(), 1);
-        // Three bytes exceed the two-byte queue bound while fitting the
-        // per-datagram bound: consumed as overflow, never queued.
         assert!(matches!(
             e.admit(now, Bytes::from_static(b"abc"), &empty),
             DatagramAdmission::Consumed
@@ -1280,8 +1225,6 @@ mod tests {
             DatagramAdmission::Consumed
         ));
         assert_eq!(e.evidence().oversize_datagrams, 1);
-        // A non-empty full scheduler still enforces bounds on the empty-plan
-        // queued path: the newcomer overflows instead of exceeding the cap.
         let mut full = DatagramDirectionEngine::new(
             DatagramQueueLimits {
                 max_queued_datagrams: NonZeroU64::new(1).unwrap(),
@@ -1351,7 +1294,6 @@ mod tests {
         }
         assert_eq!(e.evidence().queued_datagrams, 1024);
         assert_eq!(e.evidence().high_water_datagrams, 1024);
-        // A not-ready drain must not disturb the heap or disturb evidence.
         assert!(e.take_ready(now).is_empty());
         assert_eq!(e.evidence().queued_datagrams, 1024);
         tokio::time::advance(Duration::from_secs(61)).await;

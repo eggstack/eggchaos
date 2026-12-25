@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# Smoke-test packaged release artifacts.
+
 set -eu
 
 binary="${1:-target/release/eggchaos}"
@@ -33,9 +35,7 @@ curl -fsS "$admin_url/v1/health" | grep -q '"running":true'
 "$binary" --admin "$admin_url" --json proxy list | grep -q '"name":"smoke"'
 "$binary" --admin "$admin_url" --json datagram proxy list | grep -q '"name":"udp-smoke"'
 "$binary" --admin "$admin_url" --json reset | grep -q '"reset":true'
-# M055: the reported binary version must equal the canonical workspace
-# package version (derived, never hard-coded), so the smoke tracks the
-# development baseline across releases.
+# Require the binary version to match the workspace version so the smoke test tracks releases.
 ws_version=$(python3 -c 'import tomllib,pathlib; print(tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]["package"]["version"])')
 test -n "$ws_version"
 "$binary" --json version | grep -q "\"version\":\"$ws_version\""

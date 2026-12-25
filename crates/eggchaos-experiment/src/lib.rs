@@ -1,31 +1,5 @@
-//! Consumer-neutral deterministic experiment harness for eggchaos.
-//!
-//! This crate is the single authority for Scenario V2 schedule
-//! semantics (source language, deterministic compiler, SHA-256
-//! fingerprint, run_id-independent namespaces) and the reusable
-//! prepare/arm/start experiment lifecycle over a narrow
-//! [`PolicyTarget`] abstraction.
-//!
-//! ```text
-//! eggchaos-core
-//!       ^
-//!       |
-//! eggchaos-experiment (this crate: semantics + driver + epoch gate)
-//!    ^            ^
-//!    |            |
-//! eggchaos-server   downstream Rust harnesses
-//!    |
-//! ControlState adapter
-//! ```
-//!
-//! The crate depends only on `eggchaos-core` plus narrow async
-//! primitives. It never depends on `eggchaos-server`, `EggServe`, CLI
-//! parsing, Toxiproxy, `EggReplay`, or `EggProbe`.
-//!
-//! The shared-epoch contract synchronizes the schedule clock only:
-//! every deadline is `epoch + compiled_offset` for both the schedule
-//! driver and the caller workload. Kernel packet transmission, task
-//! wake-up latency, and application processing remain observational.
+//! Consumer-neutral harness for deterministic experiment schedules.
+//! Schedules run over a narrow [`PolicyTarget`] with a shared monotonic epoch.
 #![forbid(unsafe_code)]
 
 mod action;

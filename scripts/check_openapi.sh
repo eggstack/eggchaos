@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# M032 native contract gate: the checked-in OpenAPI document must agree with
-# the eggchaos-protocol authority and every native route must resolve live.
+# Check native route and OpenAPI contract drift.
+
 set -eu
 cargo test -p eggchaos-protocol --all-features
 cargo test -p eggchaos-server --all-features --test native_route_inventory

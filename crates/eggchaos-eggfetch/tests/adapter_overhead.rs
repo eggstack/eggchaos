@@ -1,15 +1,5 @@
-//! M031 adapter/evidence overhead measurements.
-//!
-//! Compares bare-dialer behavior against the M029 adapter on stable
-//! local harnesses: empty-plan throughput over in-memory duplex
-//! streams, wrap latency with the evidence observer disabled vs
-//! enabled, and compile/prepare/start overhead for small and
-//! ceiling-size Scenario V2 schedules.
-//!
-//! These are regression measurements, not frozen budgets: generous
-//! functional bounds catch pathological regressions without baking
-//! machine-specific numbers into the gate. Measured values are
-//! recorded in the M031 closure evidence.
+//! Regression measurements for adapter overhead and schedule preparation.
+//! Generous bounds detect pathological regressions without fixing machine-specific budgets.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -72,17 +62,14 @@ async fn push_bytes(stream: DialStream, bytes: usize) -> Duration {
 #[tokio::test]
 async fn empty_plan_adapter_throughput_stays_close_to_bare() {
     let target = DialTarget::new("duplex", 1);
-    // Bare duplex echo baseline.
     let bare = DuplexDialer;
     let bare_stream = bare.dial(target.clone()).await.unwrap();
     let bare_elapsed = push_bytes(bare_stream, PAYLOAD_BYTES).await;
 
-    // M029 adapter, empty plan, observer disabled.
     let plain = ChaosDialer::wrap(DuplexDialer, 1, "perf");
     let plain_stream = plain.dial(target.clone()).await.unwrap();
     let plain_elapsed = push_bytes(plain_stream, PAYLOAD_BYTES).await;
 
-    // M029 adapter, empty plan, bounded observer enabled.
     let observer = Arc::new(RecordingObserver::new(8));
     let metered = ChaosDialer::wrap(DuplexDialer, 1, "perf").with_observer(observer);
     let observed_stream = metered.dial(target).await.unwrap();
@@ -166,7 +153,6 @@ async fn schedule_compile_prepare_start_overhead_is_bounded() {
         )
         .unwrap();
 
-    // Small schedule.
     let start = Instant::now();
     let prepared = PreparedExperiment::prepare(&schedule_with_events(3), target.clone())
         .await

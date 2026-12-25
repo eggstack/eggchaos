@@ -1,9 +1,6 @@
 name: Release qualification
 
-# M059: least-privilege default. Artifact upload uses the ephemeral
-# runtime token, so `contents: read` is sufficient; no job pushes
-# commits or publishes packages. Publication (M058) is a separate
-# owner-controlled action taken from a tagged candidate.
+# Only the artifact job needs OIDC and attestation permissions.
 permissions:
   contents: read
 
@@ -13,34 +10,19 @@ on:
     tags: ["v*.*.*"]
 
 jobs:
-  # M056 release-contract gate: one cheap prerequisite job that runs the
-  # M055 tag/package-version guard and no expensive tooling. Both
-  # expensive branches (`qualify` and the five-target `artifacts` matrix)
-  # declare this job as a hard `needs:` dependency, so a mismatched tag
-  # fails here and neither downstream job may start. On `workflow_dispatch`
-  # the guard skips the tag comparison but still runs ordinary manifest
-  # coherence, keeping manual qualification usable without a tag.
+  # Validate the version before expensive qualification and artifact jobs start.
   release-contract:
-    # Guard is stdlib Python + POSIX sh only (manifest parse + tag
-    # string check). The whole job completes in seconds; a 5-minute
-    # bound leaves comfortable slack without absorbing any expensive
-    # step. Do not install cargo / cargo-audit / cargo-deny / cargo-fuzz
-    # / cross linkers here — they belong in the downstream jobs.
+    # Keep this lightweight prerequisite separate from build tooling.
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # No authenticated Git operation follows checkout in any
-          # job, so do not persist the token in the local git config.
+          # No authenticated Git follows checkout; do not retain its token.
           persist-credentials: false
-      # M055 tag/package version agreement: tag runs require
-      # `tag minus leading v == workspace version`; dispatch runs
-      # require manifest coherence. No tag creation or publication.
       - run: ./scripts/check_release_tag_version.sh
   qualify:
-    # Bounded for the same reason as CI: fuzz/toxiproxy/eggfetch
-    # qualification must fail loudly, never park a runner for hours.
+    # Bound qualification time so a stuck tool cannot occupy a runner indefinitely.
     timeout-minutes: 60
     env:
       RUST_TEST_THREADS: 4
@@ -49,8 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # No authenticated Git operation follows checkout in any
-          # job, so do not persist the token in the local git config.
+          # No authenticated Git follows checkout; do not retain its token.
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable (master 2026-11-15)
         with:
@@ -58,16 +39,8 @@ jobs:
           components: rustfmt, clippy
       - run: cargo install cargo-audit --locked --version 0.23.0
       - run: cargo install cargo-deny --locked --version 0.21.0
-      # M056: the tag/version contract is owned exclusively by the
-      # `release-contract` prerequisite job above. Re-running the guard
-      # here would create a second scheduling authority that could
-      # silently drift from the shared gate, defeating the corrective.
-      # cargo-fuzz 0.13.2's transitive cargo-platform@0.3.3 requires rustc
-      # 1.91 to compile, so it cannot be built by the pinned 1.89.0 MSRV
-      # toolchain (observed: exit 101 in CI). Build the cargo-fuzz binary
-      # itself with current stable; the fuzz target it drives still builds
-      # and runs under the pinned 1.89.0 toolchain (--sanitizer none needs
-      # no nightly features, as proven by local MSRV runs).
+      # cargo-fuzz requires Rust 1.91; install it with stable while keeping the
+      # fuzz target on the pinned MSRV toolchain.
       - run: rustup toolchain install stable --profile minimal
       - run: RUSTUP_TOOLCHAIN=stable cargo install cargo-fuzz --locked --version 0.13.2
       - run: ./scripts/release-smoke.sh
@@ -81,27 +54,18 @@ jobs:
       - run: ./scripts/release-artifact-smoke.sh
 
   artifacts:
-    # Release builds (notably Windows) must also fail loudly, never
-    # occupy a runner indefinitely.
+    # Bound release builds so a stuck target cannot occupy a runner indefinitely.
     timeout-minutes: 45
-    # M059: attestation/OIDC scopes live only on this job, never on the
-    # whole workflow. `contents: read` is restated because a job-level
-    # block replaces the workflow default.
+    # Job-level permissions replace the workflow defaults; scope OIDC to artifacts.
     permissions:
       contents: read
       id-token: write
       attestations: write
-    # The aarch64 Linux cross build must use the cross linker installed
-    # below; the host /usr/bin/ld cannot link aarch64 objects (observed:
-    # "file in wrong format"). macOS x86_64 builds cross-compile from an
-    # ARM64 host; rustc + Xcode clang handle -arch x86_64 for the
-    # --target build. Use macos-15 because GitHub retired macos-14 on
-    # November 2, 2026.
+    # The aarch64 Linux target needs its cross linker; macOS x86_64 builds use an
+    # ARM64 host with Xcode clang.
     env:
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-    # M056: the artifact matrix must not start unless the
-    # `release-contract` gate has succeeded, so an invalid tag cannot
-    # spawn cross-build runners and upload binaries named from it.
+    # Do not start cross-builds unless the version gate succeeds.
     needs: [release-contract]
     strategy:
       fail-fast: false
@@ -121,8 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # No authenticated Git operation follows checkout in any
-          # job, so do not persist the token in the local git config.
+          # No authenticated Git follows checkout; do not retain its token.
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable (master 2026-11-15)
         with:
@@ -150,15 +113,10 @@ jobs:
             shasum -a 256 "$artifact" > "$artifact.sha256"
           fi
           echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
-      # M059: Sigstore provenance for the exact binary built above. The
-      # SHA-256 sidecar contract is unchanged and remains the primary
-      # checksum; attestation is additional provenance, never a
-      # substitute for checksum validation.
+      # Attestation supplements but does not replace the SHA-256 checksum.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ steps.package.outputs.artifact }}
-      # M059: hosted verification of one native-host binary through
-      # GitHub's attestation verification path.
       - name: Verify attestation (native-host leg only)
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         shell: bash

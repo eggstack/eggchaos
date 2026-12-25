@@ -1,19 +1,4 @@
 #!/usr/bin/env sh
-# M055 regression: version-coherence guard.
-#
-# Proves `scripts/check_version_coherence.py` still enforces one
-# repository development version derived from the Rust workspace:
-# - inline fixture passes (clean tree) and every stale-manifest class
-#   fails (member version, intra-workspace req, Python/TypeScript
-#   clients, Python-native Python/Rust manifests, benchmarks);
-# - real-tree --check passes (all manifests coherent at 0.2.0);
-# - deliberate mismatch fails (a temp fixture copy with one stale
-#   requirement does not verify), without touching the real checkout;
-# - wiring is intact: `scripts/check.sh` invokes this test and the
-#   `language-clients` CI job invokes the bare `--check` independently,
-#   so removing either still trips the other.
-#
-# Stdlib Python + POSIX sh only; well under one second.
 set -eu
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -24,15 +9,10 @@ WORKFLOW="$REPO_ROOT/.github/workflows/ci.yml"
 CHECK_SH="$REPO_ROOT/scripts/check.sh"
 [ -f "$GUARD" ] || fail "missing guard: $GUARD"
 
-# 1. Inline fixture: clean tree passes, every stale class fails.
 python3 "$GUARD" --fixture || fail "fixture self-test failed"
 
-# 2. Real-tree check: all first-party manifests coherent.
 python3 "$GUARD" --check || fail "real-tree --check failed"
 
-# 3. Deliberate mismatch fails: stage a temp fixture tree with one
-#    stale intra-workspace requirement and prove the checker rejects
-#    it, without modifying the real repository.
 python3 - "$GUARD" <<'PY' || exit 1
 import json
 import sys
@@ -96,13 +76,8 @@ with tempfile.TemporaryDirectory() as tmp:
 print("deliberate-mismatch negative test ok")
 PY
 
-# 4. Wiring: the cheap guard must live in scripts/check.sh (via this
-# test script, which itself runs --fixture, --check, the
-# deliberate-mismatch negative test, and these wiring assertions) ...
 grep -q "test_version_coherence\.sh" "$CHECK_SH" \
   || fail "scripts/check.sh must invoke test_version_coherence.sh"
-# ... and the bare --check independently in one existing CI job
-# (language-clients), so removing the local check still trips CI.
 [ -f "$WORKFLOW" ] || fail "missing workflow: $WORKFLOW"
 if ! awk '
   /^  language-clients:$/ { in_job=1; next }
@@ -112,7 +87,6 @@ if ! awk '
 ' "$WORKFLOW"; then
   fail "language-clients job must invoke check_version_coherence.py --check"
 fi
-# No dedicated CI job for version coherence (no new job per M055 WP5).
 if grep -q "^  version-coherence:" "$WORKFLOW"; then
   fail "must not add a dedicated version-coherence CI job"
 fi

@@ -55,7 +55,6 @@ struct Policy {
 }
 
 #[tokio::test(start_paused = true)]
-// M059: the corpus runner covers every golden case in one trace; splitting would fork the fixture contract.
 #[allow(clippy::too_many_lines)]
 async fn frozen_datagram_golden_trace_corpus_matches_exactly() {
     let corpus: Corpus = serde_json::from_str(CORPUS).expect("golden corpus JSON");
@@ -176,7 +175,6 @@ async fn frozen_datagram_golden_trace_corpus_matches_exactly() {
     }
 }
 
-// M059: golden helper takes the scheduled datagram by value to keep the `.map(as_trace)` call sites exact.
 #[allow(clippy::needless_pass_by_value)]
 fn as_trace(datagram: eggchaos_core::DatagramScheduled) -> (u64, u16, u64, String) {
     (

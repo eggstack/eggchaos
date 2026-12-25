@@ -1,21 +1,7 @@
 #!/usr/bin/env sh
-# Pinned post-v2.12 Toxiproxy oracle: fetch the exact upstream commit
-# `40f7fd31bee529d824116bd2a11a9e3425e904ec` from
-# `Shopify/toxiproxy`, verify its source archive checksum, build the
-# server with a recorded Go toolchain, and print the executable path.
-#
-# Mirrors the discipline of `fetch_toxiproxy_v2_12.sh` (per-release binary
-# vs. here per-commit source). The post-v2.12 profile is opt-in and never
-# claims equivalence with a moving upstream `main`.
-#
-# Stdout contract (M041):
-# - default (no flag):           executable path on stdout (shell command
-#                                substitution: `TOXIPROXY_POST_V2_12_SERVER="$(..."`).
-# - `--path-only [DEST]`:        same as default, accepts an explicit DEST.
-# - `--json [DEST]`:             one JSON metadata record on stdout.
-# - any other flag:              diagnostic to stderr, exits 2.
-# Diagnostics always go to stderr. The script never mixes JSON metadata and
-# the executable path on the same stdout line.
+# Fetch, verify, and build the pinned post-v2.12 Toxiproxy oracle.
+# Default and --path-only print the executable path; --json prints one JSON
+# metadata record; diagnostics go to stderr. Any other flag exits 2.
 set -eu
 
 commit="40f7fd31bee529d824116bd2a11a9e3425e904ec"
@@ -65,8 +51,7 @@ fi
 default_dest="${TMPDIR:-/tmp}/eggchaos-toxiproxy-post-v2-12-40f7fd31/toxiproxy-server"
 if [ -z "$dest" ]; then dest="$default_dest"; fi
 
-# Committed source archive checksum. Pinned via M038; any change is a
-# reproduction break, not a fixture refresh.
+# Committed source archive checksum; any change breaks reproduction.
 expected="26351cc70792f1c3391bdd1d376974a79a756b349ec1abfa8b8f1524c042b13d"
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/eggchaos-toxiproxy-post-v2-12.XXXXXX")"
 install_dir=""
@@ -132,8 +117,7 @@ install_binary="$install_dir/toxiproxy-server"
 mv -f "$staged_binary" "$install_binary"
 mv -f "$install_binary" "$dest"
 if [ "$mode" = "--json" ]; then
-  # JSON output is the only metadata mode; the executable path must
-  # never appear on stdout in this mode (M041).
+  # JSON metadata mode: never mix the executable path onto stdout.
   printf '{"requested_toolchain":"%s","resolved_go_version":"%s","resolved_gotoolchain":"%s","source_commit":"%s","source_sha256":"%s","oracle_path":"%s","oracle_version":"%s"}\n' \
     "$requested_toolchain" "$resolved_go" "$resolved_toolchain" "$commit" "$actual" "$dest" "$version_output"
 else

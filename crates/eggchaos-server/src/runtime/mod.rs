@@ -52,6 +52,7 @@ pub use transport::{ResetResult, ResettableTcpStream, TcpResetHandle};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_CONNECTION_LIMIT: usize = 1_000_000;
 const MAX_HISTORY_LIMIT: usize = 1_000_000;
+pub(crate) const MAX_STREAM_PROXIES: usize = 1024;
 const MAX_RELAY_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CONTROL_TIMEOUT_MS: u128 = 300_000;
 
@@ -97,8 +98,6 @@ mod duration_millis {
     use serde::{Deserialize, Deserializer, Serializer};
     use std::time::Duration;
 
-    // M059: millisecond rendering saturates at `u64::MAX`; truncation is
-    // the documented saturation bound, not data loss.
     #[allow(clippy::cast_possible_truncation)]
     pub fn serialize<S: Serializer>(value: &Duration, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_u64(value.as_millis().min(u128::from(u64::MAX)) as u64)
@@ -246,8 +245,6 @@ pub struct RuntimeParams {
 }
 
 impl Default for RuntimeParams {
-    // M059: default relay buffer (64 KiB) fits every pointer width; the
-    // `u64 as usize` bound is intentional.
     #[allow(clippy::cast_possible_truncation)]
     fn default() -> Self {
         Self {
@@ -349,14 +346,9 @@ pub struct RuntimeInner {
     /// outlives the service untracked. V2 schedule runs share this
     /// `JoinSet` so no second supervisor registry exists.
     scenario_tasks: Mutex<JoinSet<()>>,
-    /// Unified scenario lifecycle registry (M050): owns V1 and V2 run
-    /// records plus their cancellation tokens, with per-family
-    /// `MAX_SCENARIO_RUNS` admission/pruning. Replaces the four
-    /// pre-M050 per-family maps; the public `ControlState` methods are
-    /// thin wrappers over this registry.
+    /// Shared records and cancellation tokens for V1 and V2 runs.
     scenario_registry: Mutex<ScenarioRegistry>,
-    /// Next scenario run ID. M050 keeps this as the single global
-    /// allocator so V1 and V2 run IDs are unique across families.
+    /// Shared allocator keeps V1 and V2 run IDs unique.
     next_run_id: AtomicU64,
 }
 
@@ -387,13 +379,9 @@ impl RuntimeInner {
         }
     }
 
-    // M059: millisecond snapshots saturate at `u64::MAX`; truncation is the
-    // documented saturation bound, not data loss.
     #[allow(clippy::cast_possible_truncation)]
     fn view_of(entry: &ManagedProxy) -> ProxyView {
-        // Both plans come from the same atomic snapshot load as the
-        // reported generation, so GET can never pair a plan with an older
-        // or newer generation than the one it was published with.
+        // Read plans and generation from one snapshot to keep them consistent.
         let upstream = entry.spec.upstream_policy.snapshot();
         let downstream = entry.spec.downstream_policy.snapshot();
         ProxyView {
@@ -465,8 +453,6 @@ pub struct ServiceBuilder {
 }
 impl ServiceBuilder {
     /// Create a builder with an explicit run seed.
-    // M059: default relay buffer (64 KiB) fits every pointer width; the
-    // `u64 as usize` bound is intentional.
     #[allow(clippy::cast_possible_truncation)]
     pub fn new(seed: u64) -> Self {
         Self {
@@ -540,10 +526,10 @@ impl ServiceBuilder {
     }
     /// Validate and create a startable service.
     pub fn build(self) -> Result<EggchaosService, EggchaosError> {
-        if self.proxies.len() > 1024 {
-            return Err(EggchaosError::InvalidProxy(
-                "stream proxy definitions exceed the 1024 proxy limit".into(),
-            ));
+        if self.proxies.len() > MAX_STREAM_PROXIES {
+            return Err(EggchaosError::InvalidProxy(format!(
+                "stream proxy definitions exceed the {MAX_STREAM_PROXIES} proxy limit"
+            )));
         }
         let mut names = std::collections::HashSet::new();
         for proxy in &self.proxies {

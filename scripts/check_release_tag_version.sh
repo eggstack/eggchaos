@@ -1,20 +1,6 @@
 #!/usr/bin/env sh
-# M055 release-only guard: tag/package version agreement.
-#
-# On tag-triggered release runs (`GITHUB_REF_TYPE=tag`), strip the leading
-# `v` from `GITHUB_REF_NAME` and require it to equal the canonical Rust
-# workspace package version. A mismatch fails before any expensive
-# qualification or artifact build, so a tag such as `v0.2.0` can never
-# build/package a workspace whose metadata disagrees.
-#
-# On `workflow_dispatch` (or any non-tag ref) the tag comparison is
-# skipped, but ordinary manifest coherence still runs, keeping manual
-# qualification usable without a tag.
-#
-# Artifact naming continues to derive from the release tag on tag runs;
-# this guard introduces no tag creation or publication step.
-#
-# POSIX sh + stdlib Python only; no network access; no mutation.
+# Require release tags to match the workspace package version.
+
 set -eu
 
 REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

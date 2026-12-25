@@ -1,12 +1,11 @@
 #!/usr/bin/env sh
-# M034 wheel matrix: build abi3 wheels for the locally supported macOS
-# targets plus an sdist, then import-smoke each wheel artifact.
+# Build and smoke-test native Python wheel and source artifacts.
+
 set -eu
 OUT="${1:-dist wheels}"
 mkdir -p "$OUT"
 (cd bindings/python-native && maturin build --out "$OUT")
-# Cross-built Apple wheels are only produced on a Darwin host; on
-# Linux/Windows the host wheel above is the runtime-qualified artifact.
+# Only Darwin hosts produce cross-built Apple wheels; other hosts qualify their native wheel.
 if [ "$(uname -s)" = "Darwin" ]; then
   if rustup target list --installed 2>/dev/null | grep -q x86_64-apple-darwin; then
     (cd bindings/python-native && maturin build --target x86_64-apple-darwin --out "$OUT")

@@ -1,7 +1,5 @@
-//! Datagram listener supervision: the proxy receive loop, client-datagram
-//! admission, and idle reaping. Listener tasks are owned by the registry and
-//! associations are resolved through the association lifecycle; this module
-//! owns no registry or policy state itself.
+//! Datagram listener receive, admission, and idle-reaping loops.
+//! Listener tasks use registry-owned state and association lifecycle methods.
 use std::{
     net::SocketAddr,
     sync::{atomic::Ordering, Arc},
@@ -68,8 +66,7 @@ async fn listener_loop(
     }
 }
 
-// M059: single-packet ingress classification stays in one function so
-// the drop/forward decision order remains auditable; length is style only.
+// Keep ingress classification together so drop/forward order stays auditable.
 #[allow(clippy::too_many_lines)]
 async fn receive_client_datagram(
     socket: &Arc<UdpSocket>,
@@ -77,13 +74,8 @@ async fn receive_client_datagram(
     client: SocketAddr,
     payload: Bytes,
 ) {
-    // M044 WP2 — drop the whole-`DatagramProxySpec` clone that the prior
-    // path paid on every active ingress datagram. The pre-clone shape
-    // copied the proxy name string plus two `Arc<ArcSwap<…>>` policy
-    // handles; we only ever need the queue-limit max-datagram size (a
-    // `Copy`) and the upstream-policy atomic snapshot, both of which are
-    // obtainable under a brief read guard and never co-resident with
-    // the awaiting `resolve_association` future.
+    // Read only the queue limit and upstream snapshot under a brief guard,
+    // avoiding a full spec clone on each ingress datagram.
     let max_datagram_bytes = {
         let spec = state
             .spec

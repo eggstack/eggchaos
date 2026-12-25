@@ -1,6 +1,5 @@
 name: CodeQL
 
-# M064: weekly code scanning for Rust and GitHub Actions workflow surfaces.
 permissions:
   contents: read
   security-events: write

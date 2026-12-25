@@ -1,4 +1,4 @@
-//! M063 regression tests for Host/Origin and JSON media-type policy.
+//! Native admin Host, Origin, and media-type tests.
 
 use std::{fmt::Write as _, time::Duration};
 
@@ -104,8 +104,7 @@ async fn host_origin_and_media_type_guards_reject_audit_shapes_before_mutation()
     .await;
     assert_eq!(status, 403, "null Origin must be rejected on mutations");
 
-    // The audit's text/plain JSON probe is rejected as unsupported media type.
-    // Media type is checked before Origin so the probe's documented 415 stays stable.
+    // Content-Type validation precedes Origin validation.
     let (status, _) = send_request(
         address,
         &local_host,

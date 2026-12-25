@@ -1,10 +1,4 @@
-//! V2 schedule runtime, isolation, and lifecycle tests.
-//!
-//! These tests exercise the M027 supervisor through `ControlState`:
-//! epoch-anchored deadlines under paused time, strict/live ownership,
-//! CAS-safe cleanup, cancellation, shutdown, and the v2 evidence
-//! contract. Stream/datagram engine semantics are unchanged; the
-//! tests assert the scheduling layer above them.
+//! Scenario V2 runtime, isolation, and lifecycle tests.
 
 use std::num::NonZeroU64;
 use std::time::Duration;
@@ -109,8 +103,6 @@ async fn datagram_proxy(control: &ControlState, name: &str) {
     control.create_datagram_proxy(spec).await.unwrap();
 }
 
-/// Paused-time-aware terminal wait: all deadlines are already due, so
-/// the driver only needs task polls, never clock advances.
 async fn wait_paused_schedule_v2(
     control: &ControlState,
     run_id: u64,
@@ -128,7 +120,6 @@ async fn wait_paused_schedule_v2(
     panic!("paused schedule run {run_id} did not reach a terminal state");
 }
 
-/// Paused-time-aware applied-count wait.
 async fn wait_paused_applied(control: &ControlState, run_id: u64, count: usize) {
     for _ in 0..1000 {
         let record = control.get_schedule_v2(run_id).await.unwrap();
@@ -201,12 +192,8 @@ async fn paused_time_events_fire_at_epoch_offsets_without_drift() {
         ],
     );
     let record = control.start_schedule_v2(source).await.unwrap();
-    // Simulated application work between events: unrelated control
-    // traffic that consumes real task polls but no paused-clock time.
-    // Later deadlines must still anchor to the single epoch.
     tokio::time::advance(Duration::from_secs(1)).await;
     wait_paused_applied(&control, record.run_id, 1).await;
-    // Unrelated manual publication on another proxy between events.
     stream_proxy(&control, "other").await;
     tokio::time::advance(Duration::from_secs(1)).await;
     wait_paused_applied(&control, record.run_id, 2).await;
@@ -266,9 +253,6 @@ async fn same_deadline_events_execute_in_compiled_order() {
 async fn already_late_events_apply_immediately_with_lateness() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Offsets are [0, 100ms]: the first phase's actions sit at the
-    // epoch and its duration pushes the cursor forward before the
-    // second phase's actions.
     let source = schedule(
         3,
         3,
@@ -286,11 +270,7 @@ async fn already_late_events_apply_immediately_with_lateness() {
         ],
     );
     let record = control.start_schedule_v2(source).await.unwrap();
-    // Let the first event apply at time 0 before moving the clock;
-    // otherwise the epoch itself would shift with the jump.
     wait_paused_applied(&control, record.run_id, 1).await;
-    // Jump past the second deadline; it applies immediately in
-    // compiled order with deterministic lateness.
     tokio::time::advance(Duration::from_millis(500)).await;
     let final_record = wait_paused_schedule_v2(&control, record.run_id).await;
     assert_eq!(final_record.status, ScheduleRunStatus::Completed);
@@ -352,7 +332,6 @@ async fn same_schedule_under_different_run_ids_publishes_identical_namespaces() 
 
     assert_eq!(ns_first, ns_second, "run_id must not affect v2 namespaces");
     let fingerprint = crate::compiled_fingerprint(&crate::compile_schedule(&source).unwrap());
-    // Last applied event is index 1.
     assert_eq!(
         ns_second,
         derive_schedule_policy_seed(21, 5, fingerprint, 1)
@@ -364,8 +343,6 @@ async fn same_schedule_under_different_run_ids_publishes_identical_namespaces() 
 async fn strict_stream_manual_mutation_is_never_overwritten() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Offsets are [0, 1h]: the run sleeps after its first event while
-    // an external manual publication moves the owned generation.
     let source = schedule(
         4,
         4,
@@ -384,7 +361,6 @@ async fn strict_stream_manual_mutation_is_never_overwritten() {
     );
     let record = control.start_schedule_v2(source).await.unwrap();
     wait_applied(&control, record.run_id, 1).await;
-    // External manual publication moves the generation the run owns.
     let (_, base_downstream) = control.snapshot_policies("cache").await.unwrap();
     control
         .publish_direction_expected(
@@ -396,8 +372,6 @@ async fn strict_stream_manual_mutation_is_never_overwritten() {
         )
         .await
         .unwrap();
-    // Cancel instead of waiting out the hour; cleanup must conflict on
-    // the moved resource rather than overwrite it.
     control.cancel_schedule_v2(record.run_id).await;
     let final_record = wait_schedule_v2(&control, record.run_id).await;
     assert_eq!(final_record.status, ScheduleRunStatus::Cancelled);
@@ -406,7 +380,6 @@ async fn strict_stream_manual_mutation_is_never_overwritten() {
         cleanup.resources[0].outcome,
         crate::CleanupResourceOutcome::Conflict
     );
-    // Manual state must survive: the schedule never overwrote it.
     let view = control
         .list()
         .await
@@ -427,8 +400,6 @@ async fn strict_stream_manual_mutation_is_never_overwritten() {
 async fn strict_conflict_fails_fast_on_short_deadline() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Offsets are [0, 50ms] so the external mutation lands between
-    // the two strict events.
     let source = schedule(
         44,
         44,
@@ -469,7 +440,6 @@ async fn strict_conflict_fails_fast_on_short_deadline() {
         "strict conflict must fail the run, got {:?}",
         final_record.failure
     );
-    // Cleanup must conflict, not overwrite.
     let cleanup = final_record.cleanup.as_ref().unwrap();
     assert_eq!(cleanup.resources.len(), 1);
     assert_eq!(
@@ -494,8 +464,6 @@ async fn strict_conflict_fails_fast_on_short_deadline() {
 async fn strict_datagram_manual_mutation_causes_fail_fast_conflict() {
     let control = test_control();
     datagram_proxy(&control, "dns").await;
-    // Offsets are [0, 50ms] so the external mutation lands between
-    // the two strict events.
     let source = schedule(
         45,
         45,
@@ -555,9 +523,6 @@ async fn strict_datagram_manual_mutation_causes_fail_fast_conflict() {
 async fn live_mode_uses_current_state_after_manual_mutation() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Offsets are [0, 50ms]: the first phase's duration separates the
-    // two events so the manual mutation lands deterministically between
-    // them.
     let source = schedule(
         46,
         46,
@@ -576,8 +541,6 @@ async fn live_mode_uses_current_state_after_manual_mutation() {
     );
     let record = control.start_schedule_v2(source).await.unwrap();
     wait_applied(&control, record.run_id, 1).await;
-    // Manual update completes before the next event snapshot: live
-    // mode may base the next publication on it.
     let (_, base_downstream) = control.snapshot_policies("cache").await.unwrap();
     control
         .publish_direction_expected(
@@ -597,7 +560,6 @@ async fn live_mode_uses_current_state_after_manual_mutation() {
         final_record.failure
     );
     assert_eq!(final_record.applied, 2);
-    // The last publication wins: the schedule's second plan is live.
     let view = control
         .list()
         .await
@@ -616,8 +578,6 @@ async fn live_mode_uses_current_state_after_manual_mutation() {
 async fn cancel_while_sleeping_transitions_promptly_and_cleans_up() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Offsets are [0, 1h]: the driver sleeps until the run is
-    // cancelled.
     let source = schedule(
         6,
         6,
@@ -641,7 +601,6 @@ async fn cancel_while_sleeping_transitions_promptly_and_cleans_up() {
     let final_record = wait_schedule_v2(&control, record.run_id).await;
     assert_eq!(final_record.status, ScheduleRunStatus::Cancelled);
     assert_eq!(final_record.applied, 1);
-    // restore-initial ran: the plan is back to the pre-run empty plan.
     let view = control
         .list()
         .await
@@ -655,7 +614,6 @@ async fn cancel_while_sleeping_transitions_promptly_and_cleans_up() {
         cleanup.resources[0].outcome,
         crate::CleanupResourceOutcome::Restored
     );
-    // Cancelling a finished run returns the final record unchanged.
     let again = control.cancel_schedule_v2(record.run_id).await.unwrap();
     assert_eq!(again.status, ScheduleRunStatus::Cancelled);
     control.shutdown_and_join().await;
@@ -690,7 +648,6 @@ async fn failure_after_several_events_performs_selected_cleanup() {
     assert_eq!(final_record.status, ScheduleRunStatus::Failed);
     assert_eq!(final_record.applied, 1);
     assert!(final_record.failure.is_some());
-    // Cleanup restored the pre-run empty plan.
     let view = control
         .list()
         .await
@@ -723,7 +680,6 @@ async fn leave_cleanup_records_not_requested_and_keeps_state() {
         cleanup.resources[0].outcome,
         crate::CleanupResourceOutcome::NotRequested
     );
-    // Last published state is preserved.
     let view = control
         .list()
         .await
@@ -743,8 +699,6 @@ async fn cleanup_conflict_on_one_resource_does_not_block_another() {
     let control = test_control();
     stream_proxy(&control, "a").await;
     stream_proxy(&control, "b").await;
-    // Offsets are [0, 0, 1h]: both first events apply, then the run
-    // sleeps until cancellation while proxy A is moved externally.
     let source = schedule(
         9,
         9,
@@ -767,7 +721,6 @@ async fn cleanup_conflict_on_one_resource_does_not_block_another() {
     );
     let record = control.start_schedule_v2(source).await.unwrap();
     wait_applied(&control, record.run_id, 2).await;
-    // Externally move proxy A while the run sleeps before its last event.
     let (_, gen_a) = control.snapshot_policies("a").await.unwrap();
     let _ = gen_a;
     let (_, base_a_down) = control.snapshot_policies("a").await.unwrap();
@@ -781,7 +734,6 @@ async fn cleanup_conflict_on_one_resource_does_not_block_another() {
         )
         .await
         .unwrap();
-    // Cancel so cleanup runs promptly instead of waiting out the hour.
     control.cancel_schedule_v2(record.run_id).await;
     let final_record = wait_schedule_v2(&control, record.run_id).await;
     assert_eq!(final_record.status, ScheduleRunStatus::Cancelled);
@@ -801,7 +753,6 @@ async fn cleanup_conflict_on_one_resource_does_not_block_another() {
         .outcome;
     assert_eq!(outcome_a, crate::CleanupResourceOutcome::Conflict);
     assert_eq!(outcome_b, crate::CleanupResourceOutcome::Restored);
-    // A keeps external state; B is restored to its pre-run empty plan.
     let views = control.list().await;
     let view_a = views.iter().find(|view| view.name == "a").unwrap();
     let view_b = views.iter().find(|view| view.name == "b").unwrap();
@@ -818,8 +769,6 @@ async fn cleanup_conflict_on_one_resource_does_not_block_another() {
 async fn service_shutdown_cancels_and_joins_v2_tasks() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Offsets are [0, 1h]: the first event applies, then the driver
-    // sleeps until shutdown cancels it.
     let source = schedule(
         10,
         10,
@@ -837,7 +786,6 @@ async fn service_shutdown_cancels_and_joins_v2_tasks() {
         ],
     );
     let record = control.start_schedule_v2(source).await.unwrap();
-    // Give the driver a chance to enter its deadline wait.
     tokio::time::sleep(Duration::from_millis(50)).await;
     control.shutdown_and_join().await;
     let final_record = control.get_schedule_v2(record.run_id).await.unwrap();
@@ -848,7 +796,6 @@ async fn service_shutdown_cancels_and_joins_v2_tasks() {
 async fn invalid_schedule_creates_no_run() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Targets a proxy that does not exist.
     let source = schedule(
         11,
         11,
@@ -863,8 +810,6 @@ async fn invalid_schedule_creates_no_run() {
     let final_record = wait_schedule_v2(&control, record.run_id).await;
     assert_eq!(final_record.status, ScheduleRunStatus::Failed);
     assert_eq!(final_record.applied, 0);
-    // Structurally invalid sources are rejected before a run exists:
-    // a compile error maps to Invalid without allocating a run id.
     let bad = ScenarioScheduleV2 {
         version: 99,
         ..schedule(
@@ -935,7 +880,6 @@ async fn v2_run_evidence_carries_identity_timing_and_cleanup() {
     }
     assert_eq!(final_record.events[0].action, "set-plan");
     assert_eq!(final_record.events[1].action, "set-datagram-plan");
-    // No payload bytes anywhere in the evidence surface.
     let evidence_json = serde_json::to_value(&final_record).unwrap();
     assert!(!evidence_json.to_string().contains("payload"));
     control.shutdown_and_join().await;
@@ -983,7 +927,6 @@ async fn toml_and_json_v2_apply_compile_to_the_same_fingerprint() {
     let from_toml = crate::ScenarioScheduleV2Toml::from_toml_str(toml_text).expect("toml source");
     let first = control.start_schedule_v2(from_json).await.unwrap();
     wait_schedule_v2(&control, first.run_id).await;
-    // Reset the plan so the second run starts from the same baseline.
     let (_, gen) = control.snapshot_policies("cache").await.unwrap();
     let _ = gen;
     let second = control.start_schedule_v2(from_toml).await.unwrap();
@@ -1021,7 +964,6 @@ async fn v2_metrics_count_runs_events_and_late_events() {
         runs_before + 1
     );
     assert!(metric_value(&after, "eggchaos_schedule_v2_events_total") >= 1);
-    // No fingerprint, run id, or phase label may enter metric labels.
     for line in after.lines() {
         if line.starts_with("eggchaos_schedule_v2_") {
             assert!(!line.contains("fingerprint"), "{line}");
@@ -1036,7 +978,6 @@ async fn v2_metrics_count_runs_events_and_late_events() {
 async fn sparse_events_with_long_gaps_stay_epoch_anchored() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Offsets are [0, 1h, 2h].
     let source = schedule(
         60,
         60,
@@ -1081,9 +1022,6 @@ async fn sparse_events_with_long_gaps_stay_epoch_anchored() {
 async fn unrepresentable_deadline_near_u64_limit_cancels_without_panic() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Second event sits a few ticks below u64::MAX nanoseconds: the
-    // epoch/deadline sum overflows, so the driver must wait pending
-    // (not panic) until cancellation arrives.
     let source = schedule(
         61,
         61,
@@ -1113,7 +1051,6 @@ async fn unrepresentable_deadline_near_u64_limit_cancels_without_panic() {
 async fn cancel_just_before_a_deadline_applies_nothing_further() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Offsets are [0, 10s].
     let source = schedule(
         62,
         62,
@@ -1136,8 +1073,6 @@ async fn cancel_just_before_a_deadline_applies_nothing_further() {
     let final_record = wait_schedule_v2(&control, record.run_id).await;
     assert_eq!(final_record.status, ScheduleRunStatus::Cancelled);
     assert_eq!(final_record.applied, 1);
-    // Only the first event's plan was ever live; restore returns the
-    // pre-run empty plan.
     let view = control
         .list()
         .await
@@ -1153,10 +1088,6 @@ async fn concurrent_strict_schedules_conflict_without_overwrite() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
     stream_proxy(&control, "other").await;
-    // Run B discovers both resources upfront, applies its unrelated
-    // event, then sleeps. Run A publishes on cache while B sleeps, so
-    // B's later cache event conflicts instead of overwriting A.
-    // B offsets are [0, 50ms].
     let run_b = schedule(
         63,
         63,
@@ -1192,7 +1123,6 @@ async fn concurrent_strict_schedules_conflict_without_overwrite() {
         )],
     );
     let second = control.start_schedule_v2(run_b).await.unwrap();
-    // B has discovered cache@g1 and applied its first event.
     wait_applied(&control, second.run_id, 1).await;
     let first = control.start_schedule_v2(run_a).await.unwrap();
     let first_record = wait_schedule_v2(&control, first.run_id).await;
@@ -1204,8 +1134,6 @@ async fn concurrent_strict_schedules_conflict_without_overwrite() {
         "B must conflict on A's generation, got {:?}",
         second_record.failure
     );
-    // A's plan survives: B never overwrote it, and B's cleanup
-    // conflicts on cache while restoring its untouched resource.
     let views = control.list().await;
     let view = views.iter().find(|view| view.name == "cache").unwrap();
     let faults = view.downstream_faults.faults().to_vec();
@@ -1233,7 +1161,6 @@ async fn concurrent_strict_schedules_conflict_without_overwrite() {
 async fn target_deletion_mid_run_fails_without_panic() {
     let control = test_control();
     stream_proxy(&control, "cache").await;
-    // Offsets are [0, 50ms].
     let source = schedule(
         64,
         64,
@@ -1306,8 +1233,6 @@ async fn scheduled_publication_lands_while_stream_traffic_flows() {
     let addr = handle.bound_addresses().await["echo"];
     let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
     client.write_all(b"ping").await.unwrap();
-    // A scheduled plan publication lands while the connection is
-    // active; the run completes and the relay keeps working.
     let source = schedule(
         65,
         65,
@@ -1361,7 +1286,6 @@ async fn scheduled_datagram_publication_lands_while_association_lives() {
     let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     client.connect(listen).await.unwrap();
     client.send(b"hello").await.unwrap();
-    // Wait for the association to form.
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if !control.datagram_associations().await.is_empty() {

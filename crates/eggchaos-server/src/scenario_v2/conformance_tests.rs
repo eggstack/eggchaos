@@ -1,10 +1,4 @@
-//! Target conformance: `ControlState` adapter vs in-process stream target.
-//!
-//! The shared `eggchaos_experiment` driver executes both sides. These
-//! tests prove the observable schedule semantics are identical for the
-//! supported stream subset: same event/generation outcomes, same
-//! strict/live behavior, same cleanup outcomes, and explicit typed
-//! failure for datagram actions on the stream-only target.
+//! Conformance tests for server and in-process schedule targets.
 
 use std::num::NonZeroU64;
 use std::time::Duration;
@@ -146,9 +140,6 @@ fn stream_target() -> StreamPolicyTarget {
     target
 }
 
-/// Compare server run-record events with embedded collected events,
-/// ignoring only the target-wide global generation (server global vs
-/// in-process counter are different authorities by design).
 fn assert_events_conform(server: &[ScheduleEventResult], embedded: &[ScheduleEventResult]) {
     assert_eq!(server.len(), embedded.len(), "event counts must match");
     for (left, right) in server.iter().zip(embedded.iter()) {
@@ -165,7 +156,6 @@ fn assert_events_conform(server: &[ScheduleEventResult], embedded: &[ScheduleEve
 async fn control_and_stream_target_conform_on_stream_schedule() {
     let source = stream_schedule();
 
-    // Server path: full ControlState run with run-record evidence.
     let control = test_control();
     stream_proxy(&control, "api").await;
     let record = control.start_schedule_v2(source.clone()).await.unwrap();
@@ -173,7 +163,6 @@ async fn control_and_stream_target_conform_on_stream_schedule() {
     assert_eq!(record.status, ServerRunStatus::Completed);
     assert_eq!(record.events.len(), 3);
 
-    // Embedded path: same source through the in-process stream target.
     let target = stream_target();
     let prepared = PreparedExperiment::prepare(&source, target).await.unwrap();
     let gate = EpochGate::started();
@@ -184,11 +173,9 @@ async fn control_and_stream_target_conform_on_stream_schedule() {
     assert_eq!(outcome.status, ScheduleRunStatus::Completed);
 
     assert_events_conform(&record.events, &events);
-    // Per-event generation outcomes match exactly.
     assert_eq!(events[0].upstream_generation, 2);
     assert_eq!(events[1].downstream_generation, 2);
     assert_eq!(events[2].upstream_generation, 3);
-    // Restore-initial cleanup matches on both sides.
     assert_eq!(record.cleanup.as_ref().unwrap(), &outcome.cleanup);
 }
 
@@ -236,7 +223,6 @@ async fn live_mode_conforms_with_prior_external_publish() {
         .await;
     assert_eq!(outcome.status, ScheduleRunStatus::Completed);
 
-    // Live mode based both runs on the externally published generation.
     assert_events_conform(&record.events, &events);
     assert_eq!(events[0].upstream_generation, 3);
 }
@@ -262,8 +248,6 @@ async fn stream_target_rejects_datagram_while_server_applies_it() {
         )],
     );
 
-    // Embedded stream-only target fails during preparation, publishing
-    // nothing.
     let target = stream_target();
     let error = PreparedExperiment::prepare(&source, target)
         .await
@@ -273,7 +257,6 @@ async fn stream_target_rejects_datagram_while_server_applies_it() {
         eggchaos_experiment::ExperimentError::Target(TargetError::UnsupportedCapability(_))
     ));
 
-    // The server adapter applies the same schedule to a datagram proxy.
     let control = test_control();
     let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let listen: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();

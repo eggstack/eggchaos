@@ -4,10 +4,7 @@ use arc_swap::ArcSwap;
 
 use crate::FaultPlan;
 
-/// One immutable published policy snapshot: plan, generation, and seed
-/// namespace move together. Readers load the whole snapshot with a single
-/// atomic operation, so a generation value can never disagree with the
-/// plan it was published with.
+/// Immutable policy snapshot containing the plan, generation, and seed namespace.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PublishedPolicy {
     /// Policy generation, starting at one and incrementing once per
@@ -15,9 +12,7 @@ pub struct PublishedPolicy {
     pub generation: u64,
     /// Complete validated fault plan for this generation.
     pub plan: Arc<FaultPlan>,
-    /// Seed namespace feeding fault-local RNG compilation for connections
-    /// observing this generation. Manual updates retain the current
-    /// namespace; scenario runs publish derived namespaces.
+    /// Seed namespace for fault-local RNG compilation.
     pub seed_namespace: u64,
 }
 
@@ -60,10 +55,7 @@ pub enum PublishError {
 }
 
 impl LivePolicy {
-    /// Create a policy at generation one.
-    ///
-    /// Panics when `plan` violates validation so misuse surfaces at
-    /// construction, matching `DatagramLivePolicy::new` which validates.
+    /// Create a policy at generation one. Panics if `plan` is invalid.
     pub fn new(plan: FaultPlan, seed_namespace: u64) -> Self {
         plan.validate()
             .expect("LivePolicy::new requires a validated plan");
@@ -75,12 +67,11 @@ impl LivePolicy {
             }))),
         }
     }
-    /// Return the current immutable snapshot: plan, generation, and seed
-    /// namespace from one atomic load.
+    /// Return the current immutable snapshot.
     pub fn snapshot(&self) -> Arc<PublishedPolicy> {
         self.current.load_full()
     }
-    /// Return the current plan alone (convenience over `snapshot`).
+    /// Return the current plan.
     pub fn plan(&self) -> FaultPlan {
         (*self.snapshot().plan).clone()
     }
@@ -116,10 +107,7 @@ impl LivePolicy {
             }
         }
     }
-    /// Publish only when the current generation still equals `expected`;
-    /// otherwise report the conflict without changing state. Scenario
-    /// events use this so a concurrent manual publication fails fast
-    /// instead of being silently overwritten by a stale base.
+    /// Publish only if the current generation equals `expected`.
     pub fn publish_expected(
         &self,
         plan: FaultPlan,
@@ -146,8 +134,6 @@ impl LivePolicy {
                 plan: plan.clone(),
                 seed_namespace,
             });
-            // The returned guard holds the previous value; pointer
-            // equality with our base proves the swap happened.
             let previous = self.current.compare_and_swap(&current, next.clone());
             if Arc::ptr_eq(&previous, &current) {
                 return Ok(next);
@@ -168,7 +154,6 @@ mod tests {
         assert_eq!(first.seed_namespace, 9);
         let second = policy.publish(FaultPlan::empty(), 9).unwrap();
         assert_eq!(second.generation, 2);
-        // The first snapshot is immutable: it still reads generation one.
         assert_eq!(first.generation, 1);
         assert_eq!(policy.generation(), 2);
     }
@@ -188,7 +173,6 @@ mod tests {
                 found: 2
             })
         );
-        // A fresh base succeeds.
         let next = policy.publish_expected(FaultPlan::empty(), 0, 2).unwrap();
         assert_eq!(next.generation, 3);
     }

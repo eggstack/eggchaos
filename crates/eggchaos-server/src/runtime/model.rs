@@ -68,7 +68,7 @@ pub struct ConnectionSnapshot {
     pub upstream_bytes: DirectionBytes,
     /// Downstream byte counters.
     pub downstream_bytes: DirectionBytes,
-    /// Upstream stream-loss chunks evaluated (ADR 007 additive counter).
+    /// Upstream stream-loss chunks evaluated.
     #[serde(default)]
     pub upstream_stream_loss_chunks_evaluated: u64,
     /// Downstream stream-loss chunks evaluated.

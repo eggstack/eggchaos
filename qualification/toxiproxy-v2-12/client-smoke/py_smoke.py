@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Independent client smoke for the eggchaos Toxiproxy compatibility surface.
-
-Uses only the Python standard library (urllib) against the HTTP contract:
-create/populate, add latency, update latency (POST and PATCH), remove toxic,
-disable/enable, reset, delete. Prints a JSON summary; exits nonzero on failure.
+"""Exercise the Toxiproxy compatibility API with Python's standard library.
 
 Usage: python3 py_smoke.py http://127.0.0.1:8474
 """

@@ -4,28 +4,8 @@ use super::{
     DatagramRuntimeError, Direction, Duration, EggchaosError, ExpectedPublish, FaultPatch,
     FaultPlan, FaultSpec, FaultUpsert, HashMap, JoinHandle, ManagedProxy, Ordering, ProxyPatch,
     ProxySpec, ProxyView, ResetReport, RuntimeInner, RuntimeParams, SocketAddr, SupervisorDone,
-    TcpListener, OUTCOME_CLASS_NAMES,
+    TcpListener, MAX_STREAM_PROXIES,
 };
-
-fn escape_prometheus_label_value(value: &str) -> std::borrow::Cow<'_, str> {
-    if value
-        .bytes()
-        .all(|byte| !matches!(byte, b'\\' | b'"' | b'\n'))
-    {
-        return std::borrow::Cow::Borrowed(value);
-    }
-
-    let mut escaped = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '\\' => escaped.push_str("\\\\"),
-            '"' => escaped.push_str("\\\""),
-            '\n' => escaped.push_str("\\n"),
-            _ => escaped.push(character),
-        }
-    }
-    std::borrow::Cow::Owned(escaped)
-}
 
 pub(super) fn map_datagram_error(error: DatagramRuntimeError) -> ControlError {
     match error {
@@ -42,6 +22,25 @@ pub(super) fn map_datagram_error(error: DatagramRuntimeError) -> ControlError {
             ControlError::Invalid("datagram association limit reached".into())
         }
         DatagramRuntimeError::Conflict(message) => ControlError::Conflict(message),
+    }
+}
+
+fn map_proxy_validation_error(error: EggchaosError) -> ControlError {
+    match error {
+        EggchaosError::InvalidProxy(message) => ControlError::Invalid(message),
+        EggchaosError::InvalidPlan(error) => {
+            ControlError::Invalid(format!("invalid fault plan: {error}"))
+        }
+        other => ControlError::Invalid(other.to_string()),
+    }
+}
+
+fn map_publish_error(name: &str, error: eggchaos_core::PublishError) -> ControlError {
+    match error {
+        eggchaos_core::PublishError::Invalid(error) => ControlError::Invalid(error.to_string()),
+        eggchaos_core::PublishError::Conflict(conflict) => {
+            ControlError::Conflict(conflict_message(name, conflict))
+        }
     }
 }
 
@@ -85,291 +84,6 @@ impl ControlState {
         Self {
             runtime: Arc::new(RuntimeInner::new(params)),
         }
-    }
-
-    /// Render low-cardinality Prometheus text. Labels are bounded by
-    /// construction: proxy names come from a capped table, directions and
-    /// fault types are fixed vocabularies, and no connection ID, peer
-    /// address, scenario run, or arbitrary fault ID ever becomes a label.
-    // M059: single exposition renderer covering stream + datagram series;
-    // splitting would fork the label-cardinality contract.
-    #[allow(clippy::too_many_lines)]
-    pub async fn metrics_text(&self) -> String {
-        use std::fmt::Write as _;
-        let mut text = format!(
-            "# HELP eggchaos_config_generation Current configuration generation\n# TYPE eggchaos_config_generation gauge\neggchaos_config_generation {}\n# HELP eggchaos_connections_accepted_total Accepted connections\n# TYPE eggchaos_connections_accepted_total counter\neggchaos_connections_accepted_total {}\n# HELP eggchaos_connections_completed_total Completed connections\n# TYPE eggchaos_connections_completed_total counter\neggchaos_connections_completed_total {}\n# HELP eggchaos_connections_rejected_total Rejected connections\n# TYPE eggchaos_connections_rejected_total counter\neggchaos_connections_rejected_total {}\n# HELP eggchaos_connections_active Active connections\n# TYPE eggchaos_connections_active gauge\neggchaos_connections_active {}\n",
-            self.generation(),
-            self.runtime.metrics.accepted.load(Ordering::Relaxed),
-            self.runtime.metrics.completed.load(Ordering::Relaxed),
-            self.runtime.metrics.rejected.load(Ordering::Relaxed),
-            self.runtime.active.load(Ordering::Relaxed),
-        );
-        for (index, name) in OUTCOME_CLASS_NAMES.iter().enumerate() {
-            let outcome = escape_prometheus_label_value(name);
-            let _ = writeln!(
-                text,
-                "eggchaos_connection_outcomes_total{{outcome=\"{outcome}\"}} {}",
-                self.runtime.metrics.outcomes[index].load(Ordering::Relaxed),
-            );
-        }
-        let request_graceful = escape_prometheus_label_value("graceful");
-        let request_hard_reset = escape_prometheus_label_value("hard_reset");
-        let result_applied = escape_prometheus_label_value("applied");
-        let result_unsupported = escape_prometheus_label_value("unsupported");
-        let result_failed = escape_prometheus_label_value("failed");
-        let flow_accepted = escape_prometheus_label_value("accepted");
-        let flow_forwarded = escape_prometheus_label_value("forwarded");
-        let flow_discarded = escape_prometheus_label_value("discarded");
-        let _ = writeln!(
-            text,
-            "# HELP eggchaos_termination_requests_total Injected termination requests observed at close\n# TYPE eggchaos_termination_requests_total counter\neggchaos_termination_requests_total{{request=\"{request_graceful}\"}} {}\neggchaos_termination_requests_total{{request=\"{request_hard_reset}\"}} {}\n# HELP eggchaos_reset_results_total Abortive-close outcomes at the TCP edge\n# TYPE eggchaos_reset_results_total counter\neggchaos_reset_results_total{{result=\"{result_applied}\"}} {}\neggchaos_reset_results_total{{result=\"{result_unsupported}\"}} {}\neggchaos_reset_results_total{{result=\"{result_failed}\"}} {}\n# HELP eggchaos_bytes_total Bytes by flow across closed connections\n# TYPE eggchaos_bytes_total counter\neggchaos_bytes_total{{flow=\"{flow_accepted}\"}} {}\neggchaos_bytes_total{{flow=\"{flow_forwarded}\"}} {}\neggchaos_bytes_total{{flow=\"{flow_discarded}\"}} {}\n# HELP eggchaos_policy_transitions_total Completed live-policy transitions\n# TYPE eggchaos_policy_transitions_total counter\neggchaos_policy_transitions_total {}\n# HELP eggchaos_schedule_v2_runs_total V2 schedule runs started\n# TYPE eggchaos_schedule_v2_runs_total counter\neggchaos_schedule_v2_runs_total {}\n# HELP eggchaos_schedule_v2_events_total V2 schedule events applied\n# TYPE eggchaos_schedule_v2_events_total counter\neggchaos_schedule_v2_events_total {}\n# HELP eggchaos_schedule_v2_late_events_total V2 schedule events applied after their deadline\n# TYPE eggchaos_schedule_v2_late_events_total counter\neggchaos_schedule_v2_late_events_total {}",
-            self.runtime.metrics.graceful_requests.load(Ordering::Relaxed),
-            self.runtime.metrics.hard_reset_requests.load(Ordering::Relaxed),
-            self.runtime.metrics.reset_applied.load(Ordering::Relaxed),
-            self.runtime.metrics.reset_unsupported.load(Ordering::Relaxed),
-            self.runtime.metrics.reset_failed.load(Ordering::Relaxed),
-            self.runtime.metrics.bytes_accepted.load(Ordering::Relaxed),
-            self.runtime.metrics.bytes_forwarded.load(Ordering::Relaxed),
-            self.runtime.metrics.bytes_discarded.load(Ordering::Relaxed),
-            self.runtime.metrics.transitions.load(Ordering::Relaxed),
-            self.runtime.metrics.schedule_v2_runs.load(Ordering::Relaxed),
-            self.runtime.metrics.schedule_v2_events.load(Ordering::Relaxed),
-            self.runtime
-                .metrics
-                .schedule_v2_late_events
-                .load(Ordering::Relaxed),
-            );
-        text.push_str("# HELP eggchaos_stream_loss_chunks_evaluated_total Logical stream-loss chunks evaluated\n# TYPE eggchaos_stream_loss_chunks_evaluated_total counter\n# HELP eggchaos_stream_loss_chunks_dropped_total Logical stream-loss chunks dropped\n# TYPE eggchaos_stream_loss_chunks_dropped_total counter\n# HELP eggchaos_stream_loss_bytes_discarded_total Bytes discarded by stream-loss faults\n# TYPE eggchaos_stream_loss_bytes_discarded_total counter\n");
-        let write_stream_loss_samples = |text: &mut String, proxy: &str, samples: [[u64; 3]; 2]| {
-            let proxy = escape_prometheus_label_value(proxy);
-            for (direction, index) in [("upstream", 0), ("downstream", 1)] {
-                let direction = escape_prometheus_label_value(direction);
-                for (metric, value) in [
-                    (
-                        "eggchaos_stream_loss_chunks_evaluated_total",
-                        samples[index][0],
-                    ),
-                    (
-                        "eggchaos_stream_loss_chunks_dropped_total",
-                        samples[index][1],
-                    ),
-                    (
-                        "eggchaos_stream_loss_bytes_discarded_total",
-                        samples[index][2],
-                    ),
-                ] {
-                    let _ = writeln!(
-                        text,
-                        "{metric}{{proxy=\"{proxy}\",direction=\"{direction}\"}} {value}",
-                    );
-                }
-            }
-        };
-        {
-            let tables = self
-                .runtime
-                .metrics
-                .tables
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut proxies: Vec<_> = tables.proxies.iter().collect();
-            proxies.sort_by_key(|(name, _)| *name);
-            for (name, entry) in proxies {
-                let proxy = escape_prometheus_label_value(name);
-                let _ = writeln!(
-                    text,
-                    "eggchaos_proxy_connections_accepted_total{{proxy=\"{proxy}\"}} {}\neggchaos_proxy_connections_completed_total{{proxy=\"{proxy}\"}} {}",
-                    entry.accepted, entry.completed,
-                );
-                for (direction, index) in [("upstream", 0), ("downstream", 1)] {
-                    let direction = escape_prometheus_label_value(direction);
-                    for (flow, value) in ["accepted", "forwarded", "discarded"]
-                        .iter()
-                        .zip(entry.bytes[index])
-                    {
-                        let flow = escape_prometheus_label_value(flow);
-                        let _ = writeln!(
-                            text,
-                            "eggchaos_proxy_bytes_total{{proxy=\"{proxy}\",direction=\"{direction}\",flow=\"{flow}\"}} {value}",
-                        );
-                    }
-                }
-                write_stream_loss_samples(&mut text, name, entry.stream_loss);
-            }
-            if tables.overflow_proxy.accepted + tables.overflow_proxy.completed > 0 {
-                let overflow_proxy = escape_prometheus_label_value("_overflow");
-                let _ = writeln!(
-                    text,
-                    "eggchaos_proxy_connections_accepted_total{{proxy=\"{overflow_proxy}\"}} {}\neggchaos_proxy_connections_completed_total{{proxy=\"{overflow_proxy}\"}} {}",
-                    tables.overflow_proxy.accepted, tables.overflow_proxy.completed,
-                );
-                write_stream_loss_samples(
-                    &mut text,
-                    &overflow_proxy,
-                    tables.overflow_proxy.stream_loss,
-                );
-            }
-            let mut activations: Vec<_> = tables.activations.iter().collect();
-            activations.sort();
-            for ((proxy, direction, fault_type), count) in activations {
-                let proxy = escape_prometheus_label_value(proxy);
-                let direction = escape_prometheus_label_value(direction);
-                let fault_type = escape_prometheus_label_value(fault_type);
-                let _ = writeln!(
-                    text,
-                    "eggchaos_fault_activations_total{{proxy=\"{proxy}\",direction=\"{direction}\",fault_type=\"{fault_type}\"}} {count}",
-                );
-            }
-            if tables.overflow_activations > 0 {
-                let overflow = escape_prometheus_label_value("_overflow");
-                let _ = writeln!(
-                    text,
-                    "eggchaos_fault_activations_total{{proxy=\"{overflow}\",direction=\"{overflow}\",fault_type=\"{overflow}\"}} {}",
-                    tables.overflow_activations,
-                );
-            }
-        }
-        // Live gauges read directly from policies: per-proxy active
-        // connections, queued bytes summed from live evidence, and current
-        // policy generations.
-        let map = self.runtime.proxies.read().await;
-        let evidence = self.runtime.evidence.read().await;
-        let connections = self.runtime.connections.read().await;
-        let mut names: Vec<_> = map.keys().collect();
-        names.sort();
-        // Queue bytes per proxy+direction from live evidence handles.
-        let mut queued: HashMap<(&str, &str), u64> = HashMap::new();
-        for snapshot in connections.values() {
-            let Some(record) = evidence.get(&snapshot.id) else {
-                continue;
-            };
-            for (handle, direction) in [
-                (&record.upstream, "upstream"),
-                (&record.downstream, "downstream"),
-            ] {
-                let (accepted, forwarded, discarded) = handle.byte_counts();
-                let current = accepted.saturating_sub(forwarded.saturating_add(discarded));
-                let slot = queued
-                    .entry((snapshot.proxy.as_str(), direction))
-                    .or_default();
-                *slot = slot.saturating_add(current);
-            }
-        }
-        for name in names {
-            let entry = &map[name];
-            let proxy = escape_prometheus_label_value(name);
-            let upstream_direction = escape_prometheus_label_value("upstream");
-            let downstream_direction = escape_prometheus_label_value("downstream");
-            let upstream = entry.spec.upstream_policy.snapshot();
-            let downstream = entry.spec.downstream_policy.snapshot();
-            let _ = writeln!(
-                text,
-                "eggchaos_proxy_connections_active{{proxy=\"{proxy}\"}} {}\neggchaos_proxy_policy_generation{{proxy=\"{proxy}\",direction=\"{upstream_direction}\"}} {}\neggchaos_proxy_policy_generation{{proxy=\"{proxy}\",direction=\"{downstream_direction}\"}} {}\neggchaos_proxy_queue_bytes{{proxy=\"{proxy}\",direction=\"{upstream_direction}\"}} {}\neggchaos_proxy_queue_bytes{{proxy=\"{proxy}\",direction=\"{downstream_direction}\"}} {}",
-                entry.active.load(Ordering::Relaxed),
-                upstream.generation,
-                downstream.generation,
-                queued.get(&(name.as_str(), "upstream")).copied().unwrap_or(0),
-                queued.get(&(name.as_str(), "downstream")).copied().unwrap_or(0),
-            );
-        }
-        drop(connections);
-        drop(evidence);
-        drop(map);
-        let datagram_proxies = self.runtime.datagrams.proxies().await;
-        let datagram_evidence = self.runtime.datagrams.all_associations().await;
-        text.push_str("# HELP eggchaos_datagram_associations_active Active UDP client associations\n# TYPE eggchaos_datagram_associations_active gauge\n");
-        text.push_str("# HELP eggchaos_datagram_evidence Current plus retained association evidence; kind labels are fixed\n# TYPE eggchaos_datagram_evidence gauge\n");
-        text.push_str("# HELP eggchaos_datagram_fault_activations Current plus retained datagram fault activations\n# TYPE eggchaos_datagram_fault_activations gauge\n");
-        text.push_str("# HELP eggchaos_datagram_proxy_drops Proxy-level UDP admission/drop observations\n# TYPE eggchaos_datagram_proxy_drops gauge\n");
-        text.push_str("# HELP eggchaos_datagram_administrative_discards Queued datagrams discarded by operator lifecycle actions\n# TYPE eggchaos_datagram_administrative_discards gauge\n");
-        for proxy in &datagram_proxies {
-            let proxy_name = escape_prometheus_label_value(&proxy.name);
-            let _ = writeln!(
-                text,
-                "eggchaos_datagram_associations_active{{proxy=\"{proxy_name}\"}} {}",
-                proxy.active_associations
-            );
-            for (kind, value) in [
-                ("oversize", proxy.oversize_datagrams),
-                ("capacity_rejection", proxy.association_capacity_rejections),
-                ("ingress_queue_overflow", proxy.ingress_queue_overflow),
-                (
-                    "association_setup_failure",
-                    proxy.association_setup_failures,
-                ),
-            ] {
-                let kind = escape_prometheus_label_value(kind);
-                let _ = writeln!(
-                    text,
-                    "eggchaos_datagram_proxy_drops{{proxy=\"{proxy_name}\",kind=\"{kind}\"}} {value}",
-                );
-            }
-            let administrative_discards = datagram_evidence
-                .iter()
-                .filter(|association| association.proxy == proxy.name)
-                .fold(0u64, |total, association| {
-                    total.saturating_add(association.administrative_discards)
-                });
-            let _ = writeln!(text, "eggchaos_datagram_administrative_discards{{proxy=\"{proxy_name}\"}} {administrative_discards}");
-            for direction in ["upstream", "downstream"] {
-                let direction_label = escape_prometheus_label_value(direction);
-                let mut totals = [0u64; 12];
-                let mut activations = [0u64; 6];
-                for association in datagram_evidence
-                    .iter()
-                    .filter(|association| association.proxy == proxy.name)
-                {
-                    let evidence = if direction == "upstream" {
-                        &association.upstream_evidence
-                    } else {
-                        &association.downstream_evidence
-                    };
-                    totals[0] = totals[0].saturating_add(evidence.admitted_datagrams);
-                    totals[1] = totals[1].saturating_add(evidence.admitted_bytes);
-                    totals[2] = totals[2].saturating_add(evidence.emitted_datagrams);
-                    totals[3] = totals[3].saturating_add(evidence.emitted_bytes);
-                    totals[4] = totals[4].saturating_add(evidence.configured_loss);
-                    totals[5] = totals[5].saturating_add(evidence.queue_overflow);
-                    totals[6] = totals[6].saturating_add(evidence.duplicated_copies);
-                    totals[7] = totals[7].saturating_add(evidence.corrupted_candidates);
-                    totals[8] = totals[8].saturating_add(evidence.queued_datagrams);
-                    totals[9] = totals[9].saturating_add(evidence.queued_bytes);
-                    totals[10] = totals[10].saturating_add(evidence.high_water_datagrams);
-                    totals[11] = totals[11].saturating_add(evidence.high_water_bytes);
-                    for (slot, value) in activations.iter_mut().zip(evidence.fault_activations) {
-                        *slot = slot.saturating_add(value);
-                    }
-                }
-                for (kind, value) in [
-                    "ingress_datagrams",
-                    "ingress_bytes",
-                    "egress_datagrams",
-                    "egress_bytes",
-                    "configured_loss",
-                    "queue_overflow",
-                    "duplicated_copies",
-                    "corrupted_candidates",
-                    "queued_datagrams",
-                    "queued_bytes",
-                    "high_water_datagrams",
-                    "high_water_bytes",
-                ]
-                .into_iter()
-                .zip(totals)
-                {
-                    let kind = escape_prometheus_label_value(kind);
-                    let _ = writeln!(text, "eggchaos_datagram_evidence{{proxy=\"{proxy_name}\",direction=\"{direction_label}\",kind=\"{kind}\"}} {value}");
-                }
-                for (fault_type, value) in eggchaos_core::DATAGRAM_FAULT_TYPE_NAMES
-                    .into_iter()
-                    .zip(activations)
-                {
-                    let fault_type = escape_prometheus_label_value(fault_type);
-                    let _ = writeln!(text, "eggchaos_datagram_fault_activations{{proxy=\"{proxy_name}\",direction=\"{direction_label}\",fault_type=\"{fault_type}\"}} {value}");
-                }
-            }
-        }
-        text
     }
 
     /// Current configuration generation.
@@ -445,13 +159,7 @@ impl ControlState {
     /// what streams will compile. The proxy reports `running: false`
     /// until started.
     pub async fn import_definition(&self, mut proxy: ProxySpec) -> Result<u64, ControlError> {
-        proxy.validate().map_err(|error| match error {
-            EggchaosError::InvalidProxy(message) => ControlError::Invalid(message),
-            EggchaosError::InvalidPlan(error) => {
-                ControlError::Invalid(format!("invalid fault plan: {error}"))
-            }
-            other => ControlError::Invalid(other.to_string()),
-        })?;
+        proxy.validate().map_err(map_proxy_validation_error)?;
         proxy.init_policies(self.runtime.params.seed);
         let mut map = self.runtime.proxies.write().await;
         if map.contains_key(&proxy.name) {
@@ -528,13 +236,7 @@ impl ControlState {
         {
             return Err(ControlError::Invalid("service is shutting down".into()));
         }
-        proxy.validate().map_err(|error| match error {
-            EggchaosError::InvalidProxy(message) => ControlError::Invalid(message),
-            EggchaosError::InvalidPlan(error) => {
-                ControlError::Invalid(format!("invalid fault plan: {error}"))
-            }
-            other => ControlError::Invalid(other.to_string()),
-        })?;
+        proxy.validate().map_err(map_proxy_validation_error)?;
         {
             let map = self.runtime.proxies.read().await;
             if map.contains_key(&proxy.name) {
@@ -543,10 +245,10 @@ impl ControlState {
                     proxy.name
                 )));
             }
-            if map.len() >= 1024 {
-                return Err(ControlError::Invalid(
-                    "stream proxy count exceeds the 1024 proxy limit".into(),
-                ));
+            if map.len() >= MAX_STREAM_PROXIES {
+                return Err(ControlError::Invalid(format!(
+                    "stream proxy count exceeds the {MAX_STREAM_PROXIES} proxy limit"
+                )));
             }
         }
         let listener =
@@ -596,14 +298,14 @@ impl ControlState {
                     "proxy {name} already exists"
                 )));
             }
-            if map.len() >= 1024 {
+            if map.len() >= MAX_STREAM_PROXIES {
                 drop(map);
                 cancel.cancel();
                 entry.done.join().await;
                 self.untrack(&name).await;
-                return Err(ControlError::Invalid(
-                    "stream proxy count exceeds the 1024 proxy limit".into(),
-                ));
+                return Err(ControlError::Invalid(format!(
+                    "stream proxy count exceeds the {MAX_STREAM_PROXIES} proxy limit"
+                )));
             }
             map.insert(name.clone(), entry);
             let view = RuntimeInner::view_of(map.get(&name).expect("proxy was just inserted"));
@@ -669,7 +371,6 @@ impl ControlState {
         entry.bound_addr = Some(bound_addr);
         entry.cancel = cancel;
         entry.done = done;
-        // Stored definitions already carry synchronized plans/policies.
         Ok(bound_addr)
     }
 
@@ -762,8 +463,6 @@ impl ControlState {
     /// replacement binds before the old listener stops, so a bind failure
     /// keeps the old listener serving and reports `RestartFailed` without
     /// changing the spec.
-    // M059: single restart-class update transaction; splitting would fork
-    // the bind-before-stop control flow.
     #[allow(clippy::too_many_lines)]
     pub async fn update_proxy(
         &self,
@@ -826,13 +525,7 @@ impl ControlState {
         if let Some(connect_timeout_ms) = patch.connect_timeout_ms {
             spec.connect_timeout = Duration::from_millis(connect_timeout_ms);
         }
-        spec.validate().map_err(|error| match error {
-            EggchaosError::InvalidProxy(message) => ControlError::Invalid(message),
-            EggchaosError::InvalidPlan(error) => {
-                ControlError::Invalid(format!("invalid fault plan: {error}"))
-            }
-            other => ControlError::Invalid(other.to_string()),
-        })?;
+        spec.validate().map_err(map_proxy_validation_error)?;
         if !restart || !current.1 {
             // Live fields, or a stopped proxy whose spec simply updates.
             let mut map = self.runtime.proxies.write().await;
@@ -1207,14 +900,7 @@ impl ControlState {
                 publish.upstream_seed,
                 publish.expected_upstream,
             )
-            .map_err(|error| match error {
-                eggchaos_core::PublishError::Invalid(error) => {
-                    ControlError::Invalid(error.to_string())
-                }
-                eggchaos_core::PublishError::Conflict(conflict) => {
-                    ControlError::Conflict(conflict_message(name, conflict))
-                }
-            })?;
+            .map_err(|error| map_publish_error(name, error))?;
         let published_downstream = entry
             .spec
             .downstream_policy
@@ -1223,14 +909,7 @@ impl ControlState {
                 publish.downstream_seed,
                 publish.expected_downstream,
             )
-            .map_err(|error| match error {
-                eggchaos_core::PublishError::Invalid(error) => {
-                    ControlError::Invalid(error.to_string())
-                }
-                eggchaos_core::PublishError::Conflict(conflict) => {
-                    ControlError::Conflict(conflict_message(name, conflict))
-                }
-            })?;
+            .map_err(|error| map_publish_error(name, error))?;
         entry.spec.upstream_faults = (*published_upstream.plan).clone();
         entry.spec.downstream_faults = (*published_downstream.plan).clone();
         Ok((
@@ -1266,14 +945,7 @@ impl ControlState {
         };
         let published = policy
             .publish_expected(plan, seed_namespace, expected)
-            .map_err(|error| match error {
-                eggchaos_core::PublishError::Invalid(error) => {
-                    ControlError::Invalid(error.to_string())
-                }
-                eggchaos_core::PublishError::Conflict(conflict) => {
-                    ControlError::Conflict(conflict_message(name, conflict))
-                }
-            })?;
+            .map_err(|error| map_publish_error(name, error))?;
         match direction {
             Direction::Upstream => entry.spec.upstream_faults = (*published.plan).clone(),
             Direction::Downstream => entry.spec.downstream_faults = (*published.plan).clone(),
@@ -1395,8 +1067,6 @@ impl ControlState {
     /// enable every proxy, replace all fault plans with empty plans, and
     /// terminate active connections. Exactly one generation covers the
     /// transaction; proxies whose bind fails stay disabled and are reported.
-    // M059: single-generation reset transaction; splitting would fork the
-    // enable/publish/restart sequencing.
     #[allow(clippy::too_many_lines)]
     pub async fn reset(&self) -> Result<ResetReport, ControlError> {
         let mut failed_enables = Vec::new();
@@ -1411,7 +1081,6 @@ impl ControlState {
             .collect();
         let to_start: Vec<String> = {
             let mut map = self.runtime.proxies.write().await;
-            // Terminate active connections through level-triggered tokens.
             for token in &connection_tokens {
                 token.cancel();
             }
@@ -1761,22 +1430,5 @@ impl ControlState {
             .iter()
             .filter_map(|(name, entry)| entry.bound_addr.map(|addr| (name.clone(), addr)))
             .collect()
-    }
-}
-
-#[cfg(test)]
-mod prometheus_label_tests {
-    use super::escape_prometheus_label_value;
-
-    #[test]
-    fn escapes_backslash_quote_and_newline_without_allocating_for_plain_values() {
-        assert!(matches!(
-            escape_prometheus_label_value("plain"),
-            std::borrow::Cow::Borrowed("plain")
-        ));
-        assert_eq!(
-            escape_prometheus_label_value("backslash\\ quote\" newline\n"),
-            "backslash\\\\ quote\\\" newline\\n"
-        );
     }
 }
