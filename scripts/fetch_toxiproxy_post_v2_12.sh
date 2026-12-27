@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Fetch, verify, and build the pinned post-v2.12 Toxiproxy oracle.
-# Default and --path-only print the executable path; --json prints one JSON
-# metadata record; diagnostics go to stderr. Any other flag exits 2.
+# Stdout contract: default (no flag) and --path-only print the executable
+# path; --json prints one JSON metadata record; diagnostics go to stderr.
 set -eu
 
 commit="40f7fd31bee529d824116bd2a11a9e3425e904ec"
