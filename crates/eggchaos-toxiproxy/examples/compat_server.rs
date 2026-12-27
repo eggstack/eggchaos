@@ -31,7 +31,7 @@ async fn main() {
         "non-loopback compatibility binds require --allow-public"
     );
 
-    let adapter = ToxiproxyAdapter::with_profile(ControlState::default(), profile);
+    let adapter = ToxiproxyAdapter::with_profile(ControlState::default(), profile.clone());
     let handle = if allow_public {
         ToxiproxyHttp::start_with_public_bind(bind, adapter).await
     } else {

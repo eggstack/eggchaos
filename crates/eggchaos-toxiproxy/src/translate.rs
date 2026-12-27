@@ -305,10 +305,10 @@ impl Toxic {
         }
         // Strict v2.12 rejects `packet_loss` as unsupported before kind
         // translation (which would otherwise report it as invalid type).
-        if self.r#type == "packet_loss" && !profile.accepts_packet_loss() {
+        if self.r#type == "packet_loss" && !profile.clone().accepts_packet_loss() {
             return Err(CompatibilityError::Unsupported("packet_loss".into()));
         }
-        let kind = kind_from_attrs(&self.r#type, &self.attributes, *profile)
+        let kind = kind_from_attrs(&self.r#type, &self.attributes, profile.clone())
             .map_err(|error| CompatibilityError::Invalid(error.message))?;
         let (id, probability) = fault_identity(toxic_name(self, direction), self.toxicity)?;
         Ok((
@@ -365,13 +365,13 @@ pub fn proxy_json(view: &ProxyView, profile: CompatProfile) -> Result<Value, Com
     let listen = view.bound_addr.unwrap_or(view.listen);
     let mut toxics = Vec::new();
     for fault in view.upstream_faults.faults() {
-        match fault_to_toxic(Direction::Upstream, fault, profile) {
+        match fault_to_toxic(Direction::Upstream, fault, profile.clone()) {
             Ok(value) => toxics.push(value),
             Err(error) => return Err(error),
         }
     }
     for fault in view.downstream_faults.faults() {
-        match fault_to_toxic(Direction::Downstream, fault, profile) {
+        match fault_to_toxic(Direction::Downstream, fault, profile.clone()) {
             Ok(value) => toxics.push(value),
             Err(error) => return Err(error),
         }

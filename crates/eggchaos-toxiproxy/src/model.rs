@@ -140,7 +140,7 @@ pub struct ToxicAttributes {
 }
 
 /// Toxiproxy compatibility profile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CompatProfile {
     /// Strict Toxiproxy v2.12 profile.

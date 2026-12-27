@@ -33,7 +33,7 @@ impl ToxiproxyAdapter {
     }
     /// Active compatibility profile.
     pub fn profile(&self) -> CompatProfile {
-        self.profile
+        self.profile.clone()
     }
 
     /// Borrow the underlying native authority.
@@ -48,18 +48,18 @@ impl ToxiproxyAdapter {
 
     /// List oracle-shaped proxies keyed by name.
     pub async fn list_json(&self) -> Result<BTreeMap<String, Value>, CompatError> {
-        let profile = self.profile;
+        let profile = self.profile.clone();
         self.state
             .list()
             .await
             .into_iter()
-            .map(|view| Ok((view.name.clone(), proxy_json(&view, profile)?)))
+            .map(|view| Ok((view.name.clone(), proxy_json(&view, profile.clone())?)))
             .collect()
     }
 
     /// Get one oracle-shaped proxy.
     pub async fn proxy_json(&self, name: &str) -> Result<Option<Value>, CompatError> {
-        let profile = self.profile;
+        let profile = self.profile.clone();
         self.state
             .get(name)
             .await
@@ -104,7 +104,7 @@ impl ToxiproxyAdapter {
         let enabled = input.enabled.unwrap_or(true);
         let mut spec = ProxySpec::new(name.clone(), listen, upstream);
         spec.enabled = enabled;
-        let profile = self.profile;
+        let profile = self.profile.clone();
         if enabled {
             match self.state.create_proxy(spec).await {
                 Ok((view, _)) => proxy_json(&view, profile),
@@ -225,7 +225,7 @@ impl ToxiproxyAdapter {
                 // (toxics and enabled state), matching the observed
                 // v2.12.0 oracle which ignores the populate entry when
                 // name/listen/upstream already exist.
-                return proxy_json(&view, self.profile).ok();
+                return proxy_json(&view, self.profile.clone()).ok();
             }
             // Changed addresses: delete and recreate (toxics drop by
             // construction), matching observed oracle replace behavior.
@@ -235,7 +235,7 @@ impl ToxiproxyAdapter {
         spec.enabled = enabled;
         if enabled {
             match self.state.create_proxy(spec).await {
-                Ok((view, _)) => proxy_json(&view, self.profile).ok(),
+                Ok((view, _)) => proxy_json(&view, self.profile.clone()).ok(),
                 Err(_) => None,
             }
         } else {
@@ -253,8 +253,8 @@ impl ToxiproxyAdapter {
             return Err(CompatError::proxy_not_found());
         }
         let direction = parse_stream(&toxic.stream)?;
-        let profile = self.profile;
-        let kind = kind_from_attrs(&toxic.r#type, &toxic.attributes, profile)?;
+        let profile = self.profile.clone();
+        let kind = kind_from_attrs(&toxic.r#type, &toxic.attributes, profile.clone())?;
         // Empty-string names auto-generate like absent names: the pinned Go
         // client serializes an unset name as `""`, not null.
         let name = toxic_name(&toxic, direction);
@@ -290,16 +290,16 @@ impl ToxiproxyAdapter {
         let Some((upstream, downstream)) = self.state.list_faults(proxy).await else {
             return Err(CompatError::proxy_not_found());
         };
-        let profile = self.profile;
+        let profile = self.profile.clone();
         let mut toxics = Vec::with_capacity(upstream.len() + downstream.len());
         for fault in &upstream {
-            match fault_to_toxic(Direction::Upstream, fault, profile) {
+            match fault_to_toxic(Direction::Upstream, fault, profile.clone()) {
                 Ok(value) => toxics.push(value),
                 Err(error) => return Err(error),
             }
         }
         for fault in &downstream {
-            match fault_to_toxic(Direction::Downstream, fault, profile) {
+            match fault_to_toxic(Direction::Downstream, fault, profile.clone()) {
                 Ok(value) => toxics.push(value),
                 Err(error) => return Err(error),
             }
@@ -309,7 +309,7 @@ impl ToxiproxyAdapter {
 
     /// Get one toxic from live native snapshots.
     pub async fn get_toxic(&self, proxy: &str, name: &str) -> Result<Value, CompatError> {
-        let profile = self.profile;
+        let profile = self.profile.clone();
         match self.state.get_fault(proxy, name).await {
             Some((direction, spec)) => fault_to_toxic(direction, &spec, profile),
             None => {
@@ -330,19 +330,19 @@ impl ToxiproxyAdapter {
         name: &str,
         patch: ToxicUpdate,
     ) -> Result<Value, CompatError> {
-        let profile = self.profile;
+        let profile = self.profile.clone();
         let Some((_direction, existing)) = self.state.get_fault(proxy, name).await else {
             if self.state.get(proxy).await.is_none() {
                 return Err(CompatError::proxy_not_found());
             }
             return Err(CompatError::toxic_not_found());
         };
-        let (kind_name, base_attrs) = attrs_from_kind(&existing.kind, profile)?;
+        let (kind_name, base_attrs) = attrs_from_kind(&existing.kind, profile.clone())?;
         let merged = match patch.attributes {
             Some(attrs) => merge_attributes(kind_name, &base_attrs, &attrs),
             None => base_attrs,
         };
-        let kind = kind_from_attrs(kind_name, &merged, profile)?;
+        let kind = kind_from_attrs(kind_name, &merged, profile.clone())?;
         let probability = match patch.toxicity {
             Some(toxicity) => clamp_toxicity(toxicity)?,
             None => existing.probability.get(),

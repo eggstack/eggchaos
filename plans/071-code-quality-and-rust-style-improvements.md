@@ -30,7 +30,7 @@ No correctness-blocking defect was found; every selected item is a structural/re
 
 1. Core/experiment hygiene: remove the dead `fault_delay` `Bandwidth` arm and its allow; make `FaultPlan::new` delegate to `validate()`; remove provably unreachable duplicate checks where they add no invariant; replace `flattened_phases` deep clone with borrowed phase counting; deduplicate source/compiler phase validation; add `Direction::opposite` and use it in experiment direction handling.
 2. Server hygiene: move Prometheus rendering from `runtime/control.rs` into `runtime/metrics.rs` (byte-identical output); delete private dead helpers `_config_error_kind` and `_fault_id`; centralize repeated error conversion/publish mapping helpers while preserving exact strings/statuses; add `MAX_STREAM_PROXIES` and replace repeated `1024`; make `proxy_view` synchronous.
-3. Adapter structure: split `eggchaos-toxiproxy/src/lib.rs` into cohesive modules while preserving every public path; derive `Copy` for `CompatProfile` and remove clones; route `add_toxic` through shared fault construction; extract CLI dispatch per-resource handlers and a small admin request context; replace embed `Arc<AtomicBool>` with `AtomicBool` and add `From<ScenarioRunLookup> for ScenarioRunView`.
+3. Adapter structure: split `eggchaos-toxiproxy/src/lib.rs` into cohesive modules while preserving every public path; keep `CompatProfile` `Clone` (the activation API gate rejects `copy_impl_added`); route `add_toxic` through shared fault construction; extract CLI dispatch per-resource handlers and a small admin request context; replace embed `Arc<AtomicBool>` with `AtomicBool` and add `From<ScenarioRunLookup> for ScenarioRunView`.
 4. Verification: full local gate, focused crate tests, and a datagram budget/benchmark check to confirm no performance regression.
 
 ### Non-goals
@@ -65,7 +65,7 @@ No correctness-blocking defect was found; every selected item is a structural/re
 
 ### WP3 — Adapter structure
 
-1. Split toxiproxy `lib.rs` into modules with unchanged public re-exports; make `CompatProfile` `Copy`; deduplicate `add_toxic` construction.
+1. Split toxiproxy `lib.rs` into modules with unchanged public re-exports; keep `CompatProfile` `Clone` so the activation API baseline stays drift-free; deduplicate `add_toxic` construction.
 2. Extract CLI per-resource dispatch functions and an admin request helper without changing commands, JSON, or exit codes.
 3. Simplify embed lifecycle/state types and run-view conversion.
 
