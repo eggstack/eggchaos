@@ -1,0 +1,144 @@
+name: EggChaos exact EggFetch registry rehearsal
+on:
+  push:
+    branches: [work/eggfetch-0.5.0-registry-rehearsal]
+    paths: [.github/workflows/eggfetch-registry-rehearsal.yml]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_TERM_COLOR: never
+      RUST_TEST_THREADS: '4'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.89.0
+      - name: Resolve both affected lockfiles and preserve feature permissions
+        run: |
+          set -euo pipefail
+          features() {
+            cargo tree --locked -p eggchaos-eggfetch -e features -i eggfetch-core "$@" | grep -oE 'eggfetch-core feature "[^"]+"' | sort -u
+          }
+          features > "$RUNNER_TEMP/before-default"
+          features --all-features > "$RUNNER_TEMP/before-all"
+          cargo tree --locked --manifest-path benchmarks/Cargo.toml -e features -i eggfetch-core | grep -oE 'eggfetch-core feature "[^"]+"' | sort -u > "$RUNNER_TEMP/before-bench"
+          python3 - <<'PY'
+          from pathlib import Path
+          old = 'eggfetch-core = { version = "0.4.0", default-features = false, features = ["native-http1", "high-level-url", "json", "tls-rustls", "tls-native-roots"] }'
+          for path in ("Cargo.toml", "benchmarks/Cargo.toml"):
+              p = Path(path)
+              s = p.read_text()
+              assert s.count(old) == 1
+              p.write_text(s.replace(old, old.replace('"0.4.0"', '"0.5.0"')))
+          PY
+          cargo update -p eggfetch-core --precise 0.5.0
+          cargo update --manifest-path benchmarks/Cargo.toml -p eggfetch-core --precise 0.5.0
+          echo LOCK_DIFF_BEGIN
+          git diff --no-color -- Cargo.lock benchmarks/Cargo.lock
+          echo LOCK_DIFF_END
+          sha256sum Cargo.lock benchmarks/Cargo.lock
+          features > "$RUNNER_TEMP/after-default"
+          features --all-features > "$RUNNER_TEMP/after-all"
+          cargo tree --locked --manifest-path benchmarks/Cargo.toml -e features -i eggfetch-core | grep -oE 'eggfetch-core feature "[^"]+"' | sort -u > "$RUNNER_TEMP/after-bench"
+          for profile in default all bench; do
+            diff -u "$RUNNER_TEMP/before-$profile" "$RUNNER_TEMP/after-$profile"
+            cat "$RUNNER_TEMP/after-$profile"
+            if grep -E 'eggfetch-core feature "(default|http3|tls-aws-lc-pqc|proxy)"' "$RUNNER_TEMP/after-$profile"; then exit 1; fi
+          done
+          python3 scripts/check_lock_coherence.py --check
+          cargo test --locked -p eggchaos-eggfetch --all-features
+          cargo check --locked --manifest-path benchmarks/Cargo.toml
+      - name: Prepare explicit private CA and scoped real HTTPS fixture
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/eggchaos-tls"
+          mkdir "$work"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=EggChaos local fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -keyout "$work/ca.key" -out "$work/ca.pem" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=local.fixture.invalid' -keyout "$work/leaf.key" -out "$work/leaf.csr" >/dev/null 2>&1
+          printf '%s\n' 'subjectAltName=DNS:local.fixture.invalid' 'extendedKeyUsage=serverAuth' > "$work/ext"
+          openssl x509 -req -in "$work/leaf.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" -CAcreateserial -days 1 -extfile "$work/ext" -out "$work/leaf.pem" >/dev/null 2>&1
+          openssl x509 -in "$work/leaf.pem" -outform DER -out "$work/leaf.der"
+          openssl pkcs8 -topk8 -nocrypt -in "$work/leaf.key" -outform DER -out "$work/key.der"
+          cat >> crates/eggchaos-eggfetch/src/tests.rs <<'RS'
+
+          #[tokio::test]
+          async fn registry_verified_routed_https() {
+              use eggfetch_core::TlsConfig;
+              use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+              use tokio_rustls::TlsAcceptor;
+              install_tls_provider();
+              let root = std::path::PathBuf::from(std::env::var_os("CHAOS_TLS_FIXTURE").unwrap());
+              for (host, trusted, success) in [
+                  ("local.fixture.invalid", false, false),
+                  ("wrong.fixture.invalid", true, false),
+                  ("local.fixture.invalid", true, true),
+              ] {
+                  let server = server_config_builder()
+                      .with_safe_default_protocol_versions().unwrap()
+                      .with_no_client_auth()
+                      .with_single_cert(
+                          vec![CertificateDer::from(std::fs::read(root.join("leaf.der")).unwrap())],
+                          PrivateKeyDer::from(PrivatePkcs8KeyDer::from(std::fs::read(root.join("key.der")).unwrap())),
+                      ).unwrap();
+                  let acceptor = TlsAcceptor::from(Arc::new(server));
+                  let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                  let fixed = listener.local_addr().unwrap();
+                  let peer = tokio::spawn(async move {
+                      let (socket, _) = listener.accept().await.unwrap();
+                      match acceptor.accept(socket).await {
+                          Ok(mut tls) => {
+                              assert!(success, "invalid peer completed verified TLS");
+                              let mut request = Vec::new();
+                              while !request.ends_with(b"\r\n\r\n") {
+                                  assert!(request.len() < 4096);
+                                  request.push(tls.read_u8().await.unwrap());
+                              }
+                              assert!(request.starts_with(b"GET / HTTP/1.1\r\n"));
+                              tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await.unwrap();
+                          }
+                          Err(error) => {
+                              assert!(!success);
+                              println!("TLS_REFUSED {error:?}");
+                          }
+                      }
+                  });
+                  let inner = RouteDialer {
+                      fixed,
+                      dials: Arc::new(AtomicU64::new(0)),
+                      targets: Arc::new(Mutex::new(Vec::new())),
+                  };
+                  let (observer, sink) = recorder(16);
+                  let mut tls = TlsConfig::builder();
+                  if trusted {
+                      tls = tls.ca_certificate_pem(&std::fs::read(root.join("ca.pem")).unwrap()).unwrap();
+                  }
+                  let client = eggfetch_core::Client::builder()
+                      .dialer(ChaosDialer::wrap(inner.clone(), 42, "registry-fixture").with_observer(sink))
+                      .tls_config(tls.build()).build();
+                  let response = tokio::time::timeout(Duration::from_secs(10),
+                      client.get(&format!("https://{host}:{}/", fixed.port())).unwrap().send()).await.unwrap();
+                  if success {
+                      let mut response = response.unwrap();
+                      assert_eq!(response.bytes().await.unwrap().as_ref(), b"ok");
+                  } else {
+                      assert!(response.is_err());
+                  }
+                  assert_eq!(inner.dials.load(Ordering::SeqCst), 1);
+                  assert_eq!(inner.targets.lock().unwrap().clone(), vec![target(host, fixed.port())]);
+                  assert_eq!(observer.len(), 1);
+                  drop(client);
+                  tokio::time::timeout(Duration::from_secs(10), peer).await.unwrap().unwrap();
+                  println!("ROUTE_WITNESS trusted={trusted} success={success}");
+              }
+          }
+          RS
+      - name: Verify custom route and private trust without fallback
+        run: |
+          set -euo pipefail
+          CHAOS_TLS_FIXTURE="$RUNNER_TEMP/eggchaos-tls" cargo test --locked -p eggchaos-eggfetch --all-features --lib tests::registry_verified_routed_https -- --exact --nocapture
