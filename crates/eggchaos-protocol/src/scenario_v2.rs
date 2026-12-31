@@ -1,18 +1,4 @@
-//! Wire DTOs for `ScenarioScheduleV2` and TOML/JSON parsing.
-//!
-//! Scenario v2 is a separate, additive wire family from Scenario v1 —
-//! v1 wire format remains unchanged, v2 carries the same scenario
-//! actions under a richer source/compiler envelope. This module owns:
-//!
-//! - the explicit `ScenarioScheduleV2` wire DTOs (version-aware JSON),
-//! - a TOML authoring representation parsed at the TOML boundary into
-//!   integer nanoseconds,
-//! - the conversion from wire DTOs to the `eggchaos-experiment` source
-//!   model (the same model the server runtime consumes).
-//!
-//! The CLI sends the parsed semantic document to the server-side
-//! validation/compile authority; it does not own a second expansion or
-//! fingerprint implementation.
+//! JSON and TOML wire DTOs for Scenario v2 schedules.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,9 +7,7 @@ use eggchaos_experiment::{
     ScheduleRepeatV2, SCHEDULE_SCHEMA_VERSION,
 };
 
-/// Wire DTO mirroring the internal model. JSON forms of v2 use this;
-/// TOML authoring forms follow the same shape modulo duration strings.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
+/// JSON wire DTO for a Scenario v2 schedule.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,9 +25,7 @@ pub struct ScenarioScheduleV2Dto {
     pub repeat: Option<ScenarioRepeatV2Dto>,
 }
 
-/// One phase of a v2 schedule: a named window carrying actions.
-/// Wire DTO for the JSON/TOML schedule envelope.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
+/// Wire DTO for one Scenario v2 phase.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,9 +36,7 @@ pub struct ScenarioPhaseV2Dto {
     pub actions: Vec<ScenarioActionDto>,
 }
 
-/// Repeat block of a v2 schedule: a count plus phases to replay.
-/// Wire DTO for the JSON/TOML schedule envelope.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
+/// Wire DTO for a Scenario v2 repeat block.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,9 +45,7 @@ pub struct ScenarioRepeatV2Dto {
     pub phases: Vec<ScenarioPhaseV2Dto>,
 }
 
-/// Wire-only mirror of [`ScenarioAction`] using the same kebab-case
-/// tags as `ScenarioActionV1`. Conversions land on the internal enum.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
+/// Wire representation of a [`ScenarioAction`].
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
@@ -340,12 +318,7 @@ impl ScenarioRepeatV2Dto {
     }
 }
 
-/// TOML authoring DTO. Durations are accepted as integer-nanosecond
-/// values to keep the boundary deterministic; a future human-duration
-/// extension is a separate plan that must round-trip to this integer
-/// form. Keeping the boundary deterministic avoids silent
-/// rounding/overflow at the parser edge.
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
+/// TOML authoring DTO with integer-nanosecond durations; parsing avoids rounding.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -364,7 +337,6 @@ pub struct ScenarioScheduleV2Toml {
 }
 
 /// One TOML authoring phase mirroring [`ScenarioPhaseV2Dto`].
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -376,7 +348,6 @@ pub struct ScenarioPhaseV2Toml {
 }
 
 /// One TOML authoring repeat block mirroring [`ScenarioRepeatV2Dto`].
-// M059: field prose lives in the drift-checked OpenAPI contract; duplicating it here risks drift.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -451,9 +422,7 @@ impl ScenarioScheduleV2Toml {
     }
 }
 
-/// Convenience: compact canonical JSON for a v2 source after parsing
-/// round-trips through the explicit wire DTO (avoiding the internal
-/// enum's missing serde tag).
+/// Serialize parsed source through the explicit JSON wire DTO.
 pub fn to_canonical_json(source: &ScenarioScheduleV2) -> Result<String, String> {
     serde_json::to_string(&ScenarioScheduleV2Dto::from(source.clone()))
         .map_err(|error| error.to_string())
@@ -501,8 +470,7 @@ pub struct ScheduleCompiledEventV2 {
     pub transport: String,
 }
 
-/// Compile response: normalized event tape plus fingerprint. Creates
-/// no run.
+/// Compile response with normalized events and fingerprint.
 #[derive(Debug, Clone, Serialize)]
 pub struct ScheduleCompileV2 {
     /// Lowercase-hex SHA-256 schedule fingerprint.
@@ -573,8 +541,7 @@ pub struct ScheduleCleanupV2 {
     pub resources: Vec<ScheduleCleanupResourceV2>,
 }
 
-/// V2 schedule run response. Additive to the v1 `ScenarioRunV1`
-/// surface; v1 fixtures keep every existing field/value.
+/// Wire response for one Scenario v2 run.
 #[derive(Debug, Clone, Serialize)]
 pub struct ScheduleRunV2 {
     /// Stable run identifier.

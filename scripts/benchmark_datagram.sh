@@ -1,17 +1,6 @@
 #!/usr/bin/env sh
-# M047 datagram benchmark wrapper: annotates the report with the shared
-# provenance object from scripts/bench_provenance.py.
-#
-# Top-level `candidate_sha` is retained for compatibility and always equals
-# `provenance.head_sha`; it names the base HEAD, not a clean-tree proof.
-# Only `provenance.authoritative == true` (clean source-relevant tree)
-# qualifies as exact-candidate evidence.
-#
-# Authoritative guard:
-#   EGGCHAOS_BENCH_REQUIRE_CLEAN=1 ./scripts/benchmark_datagram.sh
-# Dirty source state fails before benchmark execution in this mode.
-# Without it, dirty runs proceed but are marked authoritative:false with a
-# source fingerprint plus a stderr warning.
+# Run the datagram benchmark with shared source provenance.
+
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -74,9 +63,7 @@ except (OSError, subprocess.CalledProcessError):
     cpu_model = platform.processor() or "unknown"
 report["cpu_model"] = cpu_model
 report["rustc"] = subprocess.check_output(["rustc", "--version"], text=True).strip()
-# Legacy compatibility: candidate_sha names the base HEAD. It equals
-# provenance.head_sha and is NOT sufficient proof of a clean candidate;
-# authoritative == true is the exact-candidate signal.
+# `candidate_sha` is the base HEAD; only authoritative provenance proves a clean candidate.
 report["candidate_sha"] = provenance["head_sha"]
 report["provenance"] = provenance
 assert report["candidate_sha"] == report["provenance"]["head_sha"]

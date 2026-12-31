@@ -20,13 +20,7 @@ fn duration_exceeds_max(value: Duration) -> bool {
     value > MAX_STREAM_FAULT_DURATION
 }
 
-/// A validated opaque fault identity.
-///
-/// `FaultId` invariants are preserved on every safe construction path,
-/// including [`serde`] deserialization (M049): the inner `String` is
-/// reachable only through [`FaultId::new`], which rejects empty values and
-/// values longer than 128 bytes. Deserialization that would otherwise
-/// bypass that check is rejected with a [`serde::de::Error`].
+/// A validated fault identifier containing 1–128 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FaultId(String);
 
@@ -65,12 +59,7 @@ impl<'de> Deserialize<'de> for FaultId {
     }
 }
 
-/// A probability in the closed interval [0, 1].
-///
-/// `Probability` invariants are preserved on every safe construction path,
-/// including [`serde`] deserialization (M049): NaN, infinity, and values
-/// outside `[0, 1]` are rejected. The serialized representation is a single
-/// JSON number; the wire format is unchanged.
+/// A finite probability in the closed interval `[0, 1]`.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub struct Probability(f64);
 
@@ -160,14 +149,7 @@ pub struct SliceConfig {
     pub delay: Duration,
 }
 
-/// Request a graceful or hard termination after the current contract boundary.
-///
-/// M009 corrective note: `after` was added pre-1.0 because the previous
-/// type could not express Toxiproxy's delayed `reset_peer` behavior.
-/// `after == ZERO` means terminate at the first defined contract boundary
-/// (the first write/flush poll after the fault becomes active). A positive
-/// value defers termination until that monotonic deadline has passed while
-/// preserving bytes accepted before the deadline.
+/// Request termination after a monotonic delay, preserving earlier accepted bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DisconnectConfig {
     /// Monotonic delay before the termination request becomes due.
@@ -177,14 +159,8 @@ pub struct DisconnectConfig {
     pub hard_reset: bool,
 }
 
-/// Deterministic userspace stream-chunk loss configuration (ADR 007).
-///
-/// This is loss of logical byte-stream ranges inside the userspace relay,
-/// not IP/TCP packet loss: there is no packet capture, qdisc/netem, or TCP
-/// retransmission model. Loss decisions are keyed to the absolute accepted
-/// stream offset in fixed [`STREAM_LOSS_GRAIN_BYTES`] grains, so identical
-/// byte streams produce identical decisions under any caller write
-/// fragmentation.
+/// Deterministic loss of fixed-grain logical byte-stream ranges in userspace.
+/// Decisions use absolute accepted stream offsets, independent of write fragmentation.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct StreamLossConfig {
     /// Baseline probability that a logical chunk is discarded.
@@ -195,18 +171,10 @@ pub struct StreamLossConfig {
 }
 
 /// Fixed v1 logical loss grain for [`FaultKind::StreamLoss`].
-///
-/// Byte offset `n` of the accepted stream belongs to logical chunk
-/// `n / STREAM_LOSS_GRAIN_BYTES`. The grain is semantics metadata frozen by
-/// ADR 007; it is not a user-configurable field in the M036-M039 tranche
-/// because changing it would alter replay identity and reverse Toxiproxy
-/// presentation.
+/// Byte offset `n` belongs to chunk `n / STREAM_LOSS_GRAIN_BYTES`.
 pub const STREAM_LOSS_GRAIN_BYTES: u64 = 32 * 1024;
 
 /// Stable native spelling for [`FaultKind::StreamLoss`].
-///
-/// Only the Toxiproxy compatibility presentation may use the post-v2.12
-/// `packet_loss` spelling (M038); every native surface uses `stream-loss`.
 pub const STREAM_LOSS_TYPE_NAME: &str = "stream-loss";
 
 /// A typed native fault.
@@ -245,10 +213,6 @@ pub const FAULT_TYPE_NAMES: [&str; 7] = [
 
 impl FaultKind {
     /// Stable low-cardinality type name for metrics and evidence.
-    ///
-    /// The name no longer indexes [`FAULT_TYPE_NAMES`]: `stream-loss` has
-    /// no legacy activation-array slot (ADR 007 keeps the seven-slot
-    /// arrays frozen) and reports through additive named evidence instead.
     pub const fn type_name(self) -> &'static str {
         match self {
             Self::Latency(_) => "latency",
@@ -292,15 +256,7 @@ pub struct FaultSpec {
     pub kind: FaultKind,
 }
 
-/// An ordered validated fault plan.
-///
-/// `FaultPlan` invariants are preserved on every safe construction path,
-/// including [`serde`] deserialization (M049): the inner `Vec<FaultSpec>` is
-/// not directly constructible; deserialization goes through
-/// [`FaultPlan::new`], which rejects duplicate fault IDs and rechecks every
-/// per-fault invariant. The serialized representation keeps the pre-M049
-/// wire shape (`{"faults": [...]}`); only the deserialization path is
-/// routed through the canonical validator.
+/// An ordered fault plan whose entries are validated on construction and deserialization.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FaultPlan {
     faults: Vec<FaultSpec>,
@@ -333,17 +289,9 @@ impl<'de> Deserialize<'de> for FaultPlan {
 impl FaultPlan {
     /// Construct and validate an ordered plan.
     pub fn new(faults: Vec<FaultSpec>) -> Result<Self, ValidationError> {
-        if faults.len() > MAX_STREAM_FAULTS {
-            return Err(ValidationError::TooManyFaults);
-        }
-        let mut ids = std::collections::HashSet::new();
-        for fault in &faults {
-            if !ids.insert(fault.id.clone()) {
-                return Err(ValidationError::DuplicateFaultId(fault.id.to_string()));
-            }
-            fault.validate()?;
-        }
-        Ok(Self { faults })
+        let plan = Self { faults };
+        plan.validate()?;
+        Ok(plan)
     }
     /// Construct an empty plan.
     pub fn empty() -> Self {
@@ -394,14 +342,7 @@ impl FaultPlan {
             next.with_fault(fault)
         }
     }
-    /// Recheck every invariant the constructor enforces.
-    ///
-    /// `FaultPlan::validate` is the single authority for plan-level
-    /// invariants (M049): duplicate fault IDs, per-fault scalar validity
-    /// (probability), and every kind-specific bound. This matches the
-    /// existing [`crate::DatagramPlan::validate`] contract so deserialized
-    /// plans are revalidated identically to plans built through the public
-    /// constructors.
+    /// Recheck duplicate IDs, scalar values, and kind-specific bounds.
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.faults.len() > MAX_STREAM_FAULTS {
             return Err(ValidationError::TooManyFaults);
@@ -411,10 +352,6 @@ impl FaultPlan {
             if !ids.insert(fault.id.clone()) {
                 return Err(ValidationError::DuplicateFaultId(fault.id.to_string()));
             }
-            // Defensive scalar re-validation: scalar deserialization now
-            // routes through `FaultId::new` / `Probability::new`, but
-            // callers can still construct an invalid `FaultSpec` via the
-            // public constructors of inner types, so re-check here.
             Probability::new(fault.probability.get())?;
             fault.validate()?;
         }
@@ -425,42 +362,27 @@ impl FaultPlan {
 impl FaultSpec {
     /// Validate the fault's internal invariants.
     pub fn validate(&self) -> Result<(), ValidationError> {
-        // All monotonic delay/after/hold durations are capped at 24h so
-        // `Instant + Duration` construction can never overflow.
         match self.kind {
-            FaultKind::Latency(c) if duration_exceeds_max(c.delay) => {
-                return Err(ValidationError::DurationTooLong);
-            }
-            FaultKind::Latency(c) if duration_exceeds_max(c.jitter) => {
-                return Err(ValidationError::DurationTooLong);
+            FaultKind::Latency(c)
+                if duration_exceeds_max(c.delay) || duration_exceeds_max(c.jitter) =>
+            {
+                Err(ValidationError::DurationTooLong)
             }
             FaultKind::Blackhole(c) if c.close_after.is_some_and(duration_exceeds_max) => {
-                return Err(ValidationError::DurationTooLong);
+                Err(ValidationError::DurationTooLong)
             }
             FaultKind::SlowClose(c) if duration_exceeds_max(c.delay) => {
-                return Err(ValidationError::DurationTooLong);
-            }
-            FaultKind::Slice(c) if duration_exceeds_max(c.delay) => {
-                return Err(ValidationError::DurationTooLong);
+                Err(ValidationError::DurationTooLong)
             }
             FaultKind::Disconnect(c) if duration_exceeds_max(c.after) => {
-                return Err(ValidationError::DurationTooLong);
+                Err(ValidationError::DurationTooLong)
             }
-            _ => {}
-        }
-        match self.kind {
-            FaultKind::Latency(c) if c.max_buffer_bytes.get() == 0 => {
-                Err(ValidationError::ZeroCapacity)
+            FaultKind::Slice(c) if duration_exceeds_max(c.delay) => {
+                Err(ValidationError::DurationTooLong)
             }
             FaultKind::Slice(c) if c.variation >= c.average_size.get() => {
                 Err(ValidationError::InvalidSlice)
             }
-            FaultKind::Bandwidth(c)
-                if c.bytes_per_second.get() == 0 || c.burst_bytes.get() == 0 =>
-            {
-                Err(ValidationError::InvalidRate)
-            }
-            FaultKind::LimitData(c) if c.bytes.get() == 0 => Err(ValidationError::ZeroLimit),
             FaultKind::StreamLoss(c)
                 if !c.loss_rate.get().is_finite()
                     || !(0.0..=1.0).contains(&c.loss_rate.get())
@@ -554,7 +476,6 @@ mod tests {
     }
 
     #[test]
-    // M059: boundary round-trips are exact by construction; strict comparison is the semantic assertion.
     #[allow(clippy::float_cmp)]
     fn probability_accepts_boundary_values_via_serde() {
         let zero = serde_json::from_str::<Probability>("0.0").unwrap();
@@ -565,10 +486,6 @@ mod tests {
 
     #[test]
     fn probability_constructor_rejects_nan_and_infinity() {
-        // NaN/Infinity cannot round-trip through JSON, but the scalar
-        // constructor (M049) must still reject them so callers that build a
-        // `Probability` outside of serde (e.g. through FFI or other
-        // arithmetic) cannot bypass the invariant.
         assert!(Probability::new(f64::NAN).is_err());
         assert!(Probability::new(f64::INFINITY).is_err());
         assert!(Probability::new(f64::NEG_INFINITY).is_err());
@@ -707,17 +624,14 @@ mod tests {
 
     #[test]
     fn fault_plan_validate_agrees_with_constructor() {
-        // Build a valid plan through the constructor and confirm validate agrees.
         let plan = FaultPlan::new(vec![latency_spec("a"), latency_spec("b")]).unwrap();
         assert!(plan.validate().is_ok());
-        // Re-validate after a duplicate-id mutation that bypasses the constructor.
         let mut broken = plan.clone();
         broken.faults.push(latency_spec("a"));
         assert!(matches!(
             broken.validate(),
             Err(ValidationError::DuplicateFaultId(_))
         ));
-        // Re-validate after a probability that violates scalar bounds.
         let mut bad_prob = plan.clone();
         let target = bad_prob
             .faults
@@ -754,9 +668,6 @@ mod tests {
 
     #[test]
     fn datagram_plan_parity_check_passes_for_valid() {
-        // Prove the stream plan's validate() reaches the same authoritative
-        // verdict as the documented `DatagramPlan::validate` flow: deserialized
-        // documents either validate cleanly or fail with a typed reason.
         let json = r#"{"faults":[{"id":"a","probability":0.5,"kind":{"Latency":{"delay":{"secs":0,"nanos":10000000},"jitter":{"secs":0,"nanos":1000000},"max_buffer_bytes":64}}}]}"#;
         let parsed: FaultPlan = serde_json::from_str(json).unwrap();
         assert!(parsed.validate().is_ok());
@@ -765,10 +676,6 @@ mod tests {
     #[test]
     fn live_policy_publication_validates_invalid_plans() {
         use crate::policy::LivePolicy;
-        // Even though scalar deserialization now prevents constructing an
-        // invalid `Probability`, `LivePolicy::publish` still rechecks via
-        // `FaultPlan::validate`. Bypass the constructor to assert the
-        // publication barrier remains in place.
         let plan = FaultPlan::new(vec![latency_spec("a")]).unwrap();
         let live = LivePolicy::new(plan, 0);
         assert!(live.publish(FaultPlan::empty(), 0).is_ok());

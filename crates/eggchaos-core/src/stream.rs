@@ -40,15 +40,13 @@ pub struct DirectionSummary {
     /// Per-fault-type activation counts, indexed by
     /// `FaultKind::type_index`.
     pub activations: [u64; 7],
-    /// Logical stream-loss chunks evaluated (unique chunks, never
-    /// double-counted across active stream-loss faults).
+    /// Unique logical stream-loss chunks evaluated.
     #[serde(default)]
     pub stream_loss_chunks_evaluated: u64,
     /// Logical stream-loss chunks with a final drop outcome.
     #[serde(default)]
     pub stream_loss_chunks_dropped: u64,
-    /// Payload bytes discarded by stream loss (included in
-    /// `bytes_discarded`, counted once per byte).
+    /// Bytes discarded by stream loss, counted once in `bytes_discarded`.
     #[serde(default)]
     pub stream_loss_bytes_discarded: u64,
     /// Latest termination request, if any.
@@ -69,9 +67,7 @@ pub struct ActiveFault {
     pub fault_type: String,
 }
 
-/// Lock-shared live evidence for one stream direction, updated by
-/// `ChaosStream` as bytes flow and generations transition. The embedding
-/// runtime reads it without locking the stream itself.
+/// Live counters for one wrapped stream direction.
 #[derive(Debug, Default)]
 pub struct StreamEvidence {
     observed_generation: AtomicU64,
@@ -93,9 +89,7 @@ pub struct StreamEvidence {
     stream_loss_bytes_discarded: AtomicU64,
     active_faults: Mutex<(Vec<ActiveFault>, bool)>,
     termination: Mutex<Option<TerminationInfo>>,
-    /// Bytes moved through the empty-engine direct path, which bypasses
-    /// engine counters. Mirroring adds these to accepted/forwarded so
-    /// evidence covers no-fault traffic too.
+    /// Bytes through the empty-engine path, mirrored into accepted/forwarded evidence.
     direct_bytes: AtomicU64,
 }
 
@@ -216,8 +210,6 @@ impl StreamEvidence {
             }
             faults.push(ActiveFault {
                 id: fault.id.as_str().to_owned(),
-                // `type_name` covers every fault kind including
-                // `stream-loss`, which owns no legacy activation slot.
                 fault_type: fault.kind.type_name().to_owned(),
             });
         }
@@ -274,8 +266,7 @@ impl StreamEvidence {
     }
     fn note_direct(&self, bytes: u64) {
         if bytes > 0 {
-            // Saturating counters stay monotonic alongside the engine's
-            // `saturating_add` evidence; wrapping `fetch_add` would diverge.
+            // Saturation keeps mirrored counters monotonic like engine evidence.
             for counter in [
                 &self.direct_bytes,
                 &self.bytes_accepted,
@@ -297,12 +288,10 @@ pub enum EngineError {
     Validation(#[from] crate::ValidationError),
 }
 
-/// A Tokio stream whose writes are passed through one directional fault plan.
+/// A Tokio stream with one directional fault plan.
 ///
-/// Bounded ownership contract: `poll_write` may report a write accepted as
-/// soon as the engine owns the bytes inside its bounded queue, before they
-/// reach the inner transport. `poll_flush` is the barrier guaranteeing every
-/// preserving accepted byte has reached the inner writer.
+/// `poll_write` accepts bytes when the bounded engine owns them; `poll_flush`
+/// guarantees preserving accepted bytes reached the inner writer.
 pub struct ChaosStream<T> {
     inner: T,
     engine: DirectionEngine,
@@ -362,9 +351,7 @@ impl<T> ChaosStream<T> {
             evidence: Arc::new(StreamEvidence::default()),
         }
     }
-    /// Wrap a stream with a generation-published live policy. The engine
-    /// compiles from one atomic snapshot, so plan, generation, and seed
-    /// namespace always agree.
+    /// Wrap a stream with a generation-published policy snapshot.
     pub fn new_live(
         inner: T,
         policy: LivePolicy,
@@ -374,9 +361,6 @@ impl<T> ChaosStream<T> {
     ) -> Result<Self, EngineError> {
         let proxy = proxy.as_ref().to_owned();
         let snapshot = policy.snapshot();
-        // Reuse the already-published `Arc<FaultPlan>` rather than cloning
-        // the underlying `FaultPlan`; this is the shared ownership the
-        // M043 WP3 production path asked for.
         let engine = DirectionEngine::new_with_arc_plan(
             snapshot.plan.clone(),
             snapshot.seed_namespace,
@@ -425,8 +409,7 @@ impl<T> ChaosStream<T> {
     pub fn termination_info(&self) -> Option<TerminationInfo> {
         self.engine.termination_info()
     }
-    /// Observe termination, arming deadline timers so a finite blackhole or
-    /// delayed disconnect fires even with no further application write.
+    /// Observe termination and arm pending deadline timers.
     pub fn poll_termination(&mut self, cx: &mut Context<'_>) -> Poll<Option<TerminationInfo>> {
         if self.engine.is_empty() {
             return Poll::Pending;
@@ -1083,7 +1066,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> BidirectionalChaosStream<T> {
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for BidirectionalChaosStream<T> {
-    // M059: downstream admission, queue drain, and termination handling share one poll loop; splitting would fork the read contract.
     #[allow(clippy::too_many_lines)]
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -1870,7 +1852,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // M059: `i % 251` stays in 0..251 for every test length, so the u8 cast is exact.
     #[allow(clippy::cast_sign_loss)]
     async fn preserving_combination_conserves_bytes_under_fragmentation() {
         let plan = crate::FaultPlan::new(vec![
@@ -2116,9 +2097,7 @@ mod bidirectional_read_tests {
         out
     }
 
-    /// M013 narrow fix: flushed output bytes must be served before the next
-    /// inner read, so a peer that closes after writing cannot strand them
-    /// behind a premature EOF.
+    /// Verify flushed bytes are read before EOF after peer close.
     #[tokio::test]
     async fn downstream_reads_survive_peer_close_after_write() {
         let latency = drive_closed_peer(crate::FaultKind::Latency(crate::LatencyConfig {
@@ -2137,7 +2116,6 @@ mod bidirectional_read_tests {
     }
 
     #[tokio::test]
-    // M059: `i % 251` stays in 0..251 for every test length, so the u8 cast is exact.
     #[allow(clippy::cast_sign_loss)]
     async fn downstream_partial_accept_retains_unaccepted_suffix() {
         let plan = crate::FaultPlan::new(vec![crate::FaultSpec {

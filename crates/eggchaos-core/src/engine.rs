@@ -149,40 +149,16 @@ pub struct EngineEvidence {
     pub throttled_delay_ms: u64,
     /// The latest termination request, if any.
     pub termination: Option<TerminationRequest>,
-    /// Per-fault-type activation counts, indexed by
-    /// `FaultKind::type_index`.
-    ///
-    /// Activation is recorded when a connection-active fault stage
-    /// observably processes an accepted chunk: preserving stages
-    /// (latency, bandwidth, slice) and the limit stage count once per
-    /// `accept` call they engage in; the blackhole stage counts per
-    /// discarding call; termination-requesting stages (disconnect,
-    /// limit exhaustion, finite blackhole close) count once when their
-    /// request first publishes; slow-close counts once when a positive
-    /// shutdown delay is enforced.
-    ///
-    /// `StreamLoss` owns no legacy slot (its `type_index` is `None`); its
-    /// decisions are counted in the additive `stream_loss_*` fields below.
+    /// Per-fault-type activation counts, indexed by `FaultKind::type_index`.
+    /// Stream-loss uses the separate counters below.
     pub activations: [u64; 7],
-    /// Logical stream-loss chunks evaluated by this engine.
-    ///
-    /// Exactly one evaluation is counted per absolute logical chunk in
-    /// visit order, no matter how many stream-loss faults are active or
-    /// how the caller fragments writes.
+    /// Unique logical stream-loss chunks evaluated, independent of write fragmentation.
     #[serde(default)]
     pub stream_loss_chunks_evaluated: u64,
-    /// Logical stream-loss chunks with a final drop outcome.
-    ///
-    /// With several active stream-loss faults a chunk counts once when any
-    /// fault selects drop; per-fault decisions stay fault-local and are
-    /// not double-counted here.
+    /// Unique logical chunks dropped by any active stream-loss fault.
     #[serde(default)]
     pub stream_loss_chunks_dropped: u64,
-    /// Payload bytes discarded by stream loss.
-    ///
-    /// Discarded once per byte even when several active stream-loss faults
-    /// select the same range; included in the aggregate `bytes_discarded`
-    /// authority above.
+    /// Bytes discarded by stream loss, counted once in `bytes_discarded`.
     #[serde(default)]
     pub stream_loss_bytes_discarded: u64,
     /// Deterministic RNG contract version.
@@ -195,15 +171,7 @@ struct Queued {
     release: Instant,
 }
 
-/// A deadline-keyed async timer.
-///
-/// The previous implementation cached a single `Sleep` future and reused it
-/// across queue heads via `get_or_insert_with`. That is unsound: when a
-/// head's release has already passed, the sleep branch is skipped and a
-/// stale (already fired) timer stays cached; the next head then reuses the
-/// fired timer and is released early without waiting. Keying the cached
-/// timer by its deadline makes reuse exact: a changed deadline always
-/// re-arms, and a consumed timer is cleared.
+/// Async timer keyed by deadline so a stale wake cannot release a later queue head.
 #[derive(Debug, Default)]
 struct ArmedTimer {
     sleep: Option<Pin<Box<Sleep>>>,
@@ -232,17 +200,8 @@ impl ArmedTimer {
     }
 }
 
-/// Monotonic token bucket with integer fixed-point token accounting.
-///
-/// Tokens are stored in microtokens (1 token = 1 byte, scaled by 1e6) so
-/// fractional refill never drifts. Sustained rate is `rate` bytes/second and
-/// capacity is `burst` bytes. The bucket starts full; this initial state is
-/// documented and covered by tests. A bucket refills only from monotonic
-/// elapsed time and never exceeds capacity, so a long idle period grants at
-/// most one burst.
-///
-/// All timestamps use the Tokio clock so throttling stays deterministic under
-/// paused Tokio time as well as on wall-clock runtimes.
+/// Monotonic token bucket with fixed-point microtokens and a bounded burst.
+/// Tokio timestamps keep refill deterministic under paused time.
 #[derive(Debug)]
 struct TokenBucket {
     rate: u64,
@@ -266,17 +225,13 @@ impl TokenBucket {
     fn refill(&mut self, now: Instant) {
         let elapsed_nanos = now.saturating_duration_since(self.last).as_nanos();
         if elapsed_nanos > 0 {
-            // Microtokens earned: elapsed_s * rate * 1e6
-            // = elapsed_nanos * rate / 1000.
             let earned = elapsed_nanos.saturating_mul(u128::from(self.rate)) / 1_000;
             self.tokens_micro = (self.tokens_micro.saturating_add(earned)).min(self.capacity_micro);
             self.last = now;
         }
     }
 
-    /// Schedule `len` bytes. Returns the earliest release time and the
-    /// throttle delay in milliseconds imposed by this call.
-    // M059: wait/throttle nanos are clamped to u64::MAX before casting, so truncation is exact.
+    /// Schedule `len` bytes and return the release time and imposed delay.
     #[allow(clippy::cast_possible_truncation)]
     fn consume(&mut self, len: usize, now: Instant, earliest: Instant) -> (Instant, u64) {
         self.refill(now);
@@ -288,7 +243,6 @@ impl TokenBucket {
             (base, 0)
         } else {
             let deficit = need - self.tokens_micro;
-            // wait_nanos = ceil(deficit_micro * 1000 / rate).
             let wait_nanos = deficit
                 .saturating_mul(1_000)
                 .saturating_add(u128::from(self.rate) - 1)
@@ -298,8 +252,6 @@ impl TokenBucket {
             let release = base.max(now.checked_add(wait).unwrap_or(now));
             self.tokens_micro = 0;
             self.cursor = self.cursor.max(release);
-            // Throttle accounting: ceiling milliseconds imposed beyond the
-            // latency-derived earliest time, so any imposed wait counts.
             let throttled_ms = release
                 .saturating_duration_since(earliest.max(now))
                 .as_nanos()
@@ -324,14 +276,7 @@ struct DisconnectState {
     fault_id: FaultId,
 }
 
-/// Fault-local stream-loss chunk state for one active `StreamLoss` fault.
-///
-/// Decisions are keyed to the absolute accepted stream offset
-/// (`offset / STREAM_LOSS_GRAIN_BYTES`), never to `poll_write` call counts,
-/// so identical byte streams decide identically under any fragmentation.
-/// Each fault owns an independent chunk RNG stream (domain-separated from
-/// the activation and per-segment draws) plus its own previous-drop bit for
-/// burst correlation.
+/// Per-fault stream-loss state keyed by absolute accepted stream offset.
 #[derive(Debug, Clone)]
 struct StreamLossConnState {
     /// Dedicated chunk-decision RNG; advanced exactly once per logical
@@ -366,25 +311,15 @@ pub struct DirectionEngine {
     bandwidth: Option<TokenBucket>,
     slicer_active: bool,
     slice_cursor: Instant,
-    /// Per-plan-position stream-loss state (`Some` only for active
-    /// `StreamLoss` faults, parallel to `plan.faults()` and `rngs`).
+    /// Per-plan-position state for active stream-loss faults.
     stream_loss: Vec<Option<StreamLossConnState>>,
-    /// Absolute accepted stream offset seen by stream-loss classification.
-    ///
-    /// Advances for every byte accepted outside the dominant blackhole
-    /// path (preserved or stream-loss-discarded alike) and freezes while
-    /// blackhole owns the accepted prefix, so blackholed bytes never
-    /// advance stream-loss chunk identity. Restarts at zero when a new
-    /// policy generation compiles a fresh engine.
+    /// Absolute accepted offset for stream-loss classification; blackholed
+    /// bytes do not advance it, and a new policy generation resets it.
     stream_loss_offset: u64,
-    /// Contiguous evaluated chunk prefix length: chunk `n` is counted in
-    /// `stream_loss_chunks_evaluated` exactly when `n` equals this cursor.
-    /// Visits are contiguous from chunk zero because the offset cursor
-    /// only moves forward over classified bytes.
+    /// Next contiguous chunk index to count in `stream_loss_chunks_evaluated`.
     stream_loss_evaluated: u64,
 }
 
-// M059: intentional summary Debug; queue payloads, RNG streams, and timers are excluded to keep Debug bounded and side-effect free.
 #[allow(clippy::missing_fields_in_debug)]
 impl std::fmt::Debug for DirectionEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -437,13 +372,7 @@ impl DirectionEngine {
         )
     }
 
-    /// Internal shared-plan constructor: clone the supplied
-    /// `Arc<FaultPlan>` instead of cloning the underlying `FaultPlan`.
-    /// Production callers that already hold an `Arc<FaultPlan>` (the
-    /// `LivePolicy` snapshot path in `ChaosStream::new_live`) reach this
-    /// directly; the legacy `FaultPlan`-accepting constructors wrap
-    /// their argument in a fresh `Arc` and forward here.
-    // M059: per-fault compilation branches compose nine fault kinds; splitting would fork the determinism contract.
+    /// Construct from a shared plan without cloning its underlying value.
     #[allow(clippy::too_many_lines)]
     pub fn new_with_arc_plan(
         plan: Arc<FaultPlan>,
@@ -512,12 +441,7 @@ impl DirectionEngine {
                     }
                 }
                 FaultKind::SlowClose(_) | FaultKind::StreamLoss(_) => {
-                    // No engine-wide combination: every active stream-loss
-                    // fault keeps fault-local chunk state/RNG below, and the
-                    // frozen composition rule (drop if any fault drops) is
-                    // applied per logical chunk at accept time.
-                    // (`SlowClose` likewise needs no construction-time
-                    // state: its delays compose by sum below.)
+                    // Stream-loss decisions are evaluated per logical chunk.
                 }
                 FaultKind::Bandwidth(c) => {
                     bandwidth_cfg = Some(match bandwidth_cfg {
@@ -569,7 +493,6 @@ impl DirectionEngine {
             });
             rngs.push((true, rng));
         }
-        // Slow-close stages are sequential, so their delays compose by sum.
         let slow_close = plan
             .faults()
             .iter()
@@ -653,15 +576,6 @@ impl DirectionEngine {
     }
 
     /// True when no configured stage discards accepted bytes.
-    ///
-    /// Blackhole and `StreamLoss` compositions switch into a destructive
-    /// path that may discard sub-ranges independent of the bounded queue,
-    /// so the vectored-write prefix optimization stays on the
-    /// scalar-join fallback for those plans. `LimitData`, Disconnect, and
-    /// `SlowClose` don't discard accepted bytes directly and remain
-    /// compatible with the prefix path; the bounded capacity/limit
-    /// check below naturally honors `LimitData` without code
-    /// duplication.
     pub fn is_preserving_only(&self) -> bool {
         self.plan.faults().iter().all(|fault| {
             matches!(
@@ -689,34 +603,19 @@ impl DirectionEngine {
         limit.min(capacity)
     }
 
-    /// Accept a slice of `IoSlice` byte ranges, copying only the prefix
-    /// the engine is guaranteed to own on the next `accept` call.
-    ///
-    /// For preserving-only plans this avoids the existing full-vector
-    /// join whenever the bounded queue capacity is smaller than the
-    /// caller-supplied total; for plans containing a destructive stage
-    /// (Blackhole or `StreamLoss`) the engine requires the complete
-    /// joined buffer to honour its segmentation and RNG draws, so this
-    /// method falls back to a full join.
-    ///
-    /// The returned owned byte count is exactly what a scalar
-    /// `accept(joined)` over all `bufs` would return; the prefix-only
-    /// copy is observationally transparent for preserving plans.
+    /// Accept vectored bytes while preserving scalar acceptance semantics.
+    /// Destructive plans join the full input to preserve segmentation and RNG draws.
     pub fn accept_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> usize {
         let total: usize = bufs
             .iter()
             .map(|b| b.len())
             .fold(0usize, usize::saturating_add);
         if total == 0 {
-            // Mirror `accept`'s empty-input contract (always returns 0 on
-            // an empty buffer; due terminations are refreshed first).
             self.refresh_sync_terminations();
             return 0;
         }
         if !self.is_preserving_only() {
-            // Conservative fallback: join everything so Blackhole /
-            // StreamLoss segmentation and RNG draws stay byte-for-byte
-            // identical with the scalar path.
+            // Join all input to preserve destructive-stage segmentation and RNG draws.
             let mut joined = Vec::with_capacity(total);
             for buf in bufs {
                 joined.extend_from_slice(buf);
@@ -725,8 +624,6 @@ impl DirectionEngine {
         }
         let bounded = self.bounded_accept_capacity();
         if bounded == 0 {
-            // Honor the empty-bound contract from `accept` without
-            // allocating a prefix copy.
             return self.accept(&[]);
         }
         let take = total.min(bounded);
@@ -761,10 +658,7 @@ impl DirectionEngine {
         evidence
     }
 
-    /// Accumulate prior-generation evidence so counters stay monotonic
-    /// across live-policy transitions. Cumulative counters saturate;
-    /// high-water takes the max; buffered state stays owned by the new
-    /// (drained) engine.
+    /// Accumulate prior-generation evidence while keeping counters monotonic.
     pub fn absorb_evidence(&mut self, previous: &EngineEvidence) {
         self.evidence.bytes_accepted = self
             .evidence
@@ -845,7 +739,6 @@ impl DirectionEngine {
 
     fn publish_termination(&mut self, info: &TerminationInfo) -> bool {
         self.term_handle.publish(info.clone());
-        // First published request wins end to end.
         if self.termination.is_none() {
             self.termination = Some(info.clone());
             self.evidence.termination = self.termination.as_ref().map(|i| i.request);
@@ -860,8 +753,6 @@ impl DirectionEngine {
             return;
         }
         let now = Instant::now();
-        // A due disconnect publishes even without further writes; zero-delay
-        // disconnects are therefore due at the first contract boundary.
         if let Some(state) = &self.disconnect {
             if now >= state.deadline {
                 let info = TerminationInfo {
@@ -880,9 +771,6 @@ impl DirectionEngine {
                 return;
             }
         }
-        // A finite blackhole stops discarding at its deadline and instead
-        // requests graceful termination. Indefinite blackholes never
-        // terminate on their own.
         if let Some(state) = &self.blackhole {
             if let Some(deadline) = state.deadline {
                 if now >= deadline {
@@ -911,7 +799,6 @@ impl DirectionEngine {
         }
     }
 
-    // M059: result is clamped to the live `remaining` byte bound, so truncation is exact.
     #[allow(clippy::cast_possible_truncation)]
     fn next_slice_size(&mut self, remaining: usize) -> usize {
         // Every active slicer constrains the output size; the smallest
@@ -936,16 +823,7 @@ impl DirectionEngine {
         size.min(remaining as u64).max(1) as usize
     }
 
-    /// Evaluate one absolute logical chunk across every active stream-loss
-    /// fault in plan order and return the frozen drop outcome.
-    ///
-    /// Frozen composition rule (ADR 007): every active stream-loss fault
-    /// evaluates each original logical ingress chunk in plan order using
-    /// its own chunk RNG stream and advances its own previous-drop bit
-    /// from its own decision; the byte range is discarded when any active
-    /// fault selects drop. Payload accounting counts the range once, and
-    /// the evaluated/dropped chunk counters count unique chunks, so two
-    /// active faults never double-count aggregate evidence.
+    /// Evaluate active stream-loss faults in plan order; drop if any selects drop.
     fn decide_stream_loss_chunk(&mut self, chunk: u64) -> bool {
         let mut drop_any = false;
         for (fault, state) in self.plan.faults().iter().zip(self.stream_loss.iter_mut()) {
@@ -998,7 +876,6 @@ impl DirectionEngine {
     /// Returns the owned byte count plus whether latency/slice stages
     /// engaged. Stops at the first slice the bounded queue cannot own; the
     /// caller must not skip ahead to later dropped ranges.
-    // M059: symmetric jitter math clamps to [0, u64::MAX] (24h validation cap keeps nanos far below i128::MAX), so wrap/truncation/sign casts are exact.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -1089,17 +966,8 @@ impl DirectionEngine {
         (offset, latency_engaged, slice_engaged)
     }
 
-    /// Accept through the stream-loss classification path.
-    ///
-    /// `limit_available` is the remaining caller-visible byte budget:
-    /// stream-loss discards count toward the limit exactly like the
-    /// blackhole path, so exact N-byte termination is preserved. Dropped
-    /// subranges resolve immediately without retaining payload; preserving
-    /// subranges flow through [`Self::push_preserve_run`]. Acceptance
-    /// always stops at the first preserving byte the bounded queue cannot
-    /// own and never skips ahead to a later dropped range, so the reported
-    /// prefix keeps Tokio prefix ownership.
-    // M059: the accepted prefix is capped by the live input length, so truncation is exact.
+    /// Classify stream-loss ranges while respecting the byte limit and
+    /// preserving contiguous prefix ownership under bounded backpressure.
     #[allow(clippy::cast_possible_truncation)]
     fn accept_with_stream_loss(
         &mut self,
@@ -1131,12 +999,7 @@ impl DirectionEngine {
                 discarded = discarded.saturating_add(run as u64);
                 self.evidence.segments = self.evidence.segments.saturating_add(1);
             } else {
-                // Bound the preserve run by the remaining queue capacity.
-                // Without this cap a run longer than the free bound would
-                // queue nothing and stall the write with no timer armed
-                // (the pre-accept drive already ran against an empty
-                // queue). Truncation only re-segments queueing: chunk
-                // identity and loss decisions stay absolute-offset keyed.
+                // Cap the run so backpressure cannot leave an unarmed empty queue.
                 let capacity = self.max_buffer.saturating_sub(self.buffered);
                 let run = run.min(capacity);
                 if run == 0 {
@@ -1163,10 +1026,7 @@ impl DirectionEngine {
             .evidence
             .stream_loss_bytes_discarded
             .saturating_add(discarded);
-        // Per-call stage engagement: preserving stages count once per
-        // accept call in which they queued at least one byte; the limit
-        // stage engaged whenever it bounded this call, including
-        // all-dropped calls whose discards count toward the limit.
+
         {
             let mut engaged = [false; 7];
             if latency_engaged {
@@ -1209,23 +1069,16 @@ impl DirectionEngine {
                 }
             }
         }
-        // Report only the owned prefix. The caller retains any suffix,
-        // whether it was excluded by the byte limit or by bounded capacity.
         offset
     }
 
     /// Accept a caller-visible prefix into the bounded pipeline.
     ///
-    /// Returns the number of bytes now owned by the engine. Ownership means:
-    /// preserving faults will eventually forward the bytes exactly once
-    /// (unless the inner transport fails or a durable termination resolves
-    /// them), while destructive faults count them as discarded per their
-    /// contract. A return of zero means either the bounded queue is full
-    /// (retry after the release timer wakes the task) or a termination is
-    /// already due.
-    // M059: per-segment admission composes slicer/latency/bandwidth/limit/blackhole paths; splitting would fork the determinism contract.
+    /// Returns bytes now owned by the engine: preserving faults forward them once
+    /// unless the transport fails or termination resolves them; destructive faults
+    /// discard them. Zero means the queue is full (retry when the release timer
+    /// wakes) or termination is already due.
     #[allow(clippy::too_many_lines)]
-    // M059: accepted caps are bounded by the live input length and queue capacity; jitter math clamps to [0, u64::MAX] under the 24h cap, so casts are exact.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -1443,8 +1296,6 @@ impl DirectionEngine {
                 }
             }
         }
-        // Report only the owned prefix. The caller retains any suffix,
-        // whether it was excluded by the byte limit or by bounded capacity.
         offset
     }
 
@@ -2014,8 +1865,7 @@ mod tests {
 
         /// `accept_vectored` must agree with the scalar `accept`
         /// reference for the preserving plan, in both total accepted
-        /// bytes and evidence counters. This is the WP7 correctness
-        /// contract.
+        /// bytes and evidence counters.
         #[test]
         fn accept_vectored_matches_scalar_for_preserving_plans(
             groups in prop::collection::vec(

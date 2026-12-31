@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Read-only M064 GitHub settings readback; requires an authenticated `gh` CLI.
+"""Read back repository security settings with an authenticated gh CLI.
 
-Run manually with repository-admin read access. This script is deliberately
-not wired into pull-request CI and never changes GitHub state.
+Run manually; this script is read-only and is not wired into CI.
 """
 
 from __future__ import annotations

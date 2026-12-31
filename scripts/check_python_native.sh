@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# M034 native binding gate: Rust facade tests, unsafe-boundary audit,
-# wheel build, and server-independent Python tests.
+# Run native Python binding checks and build the wheel.
+
 set -eu
 cargo test -p eggchaos-embed --all-features
 # The binding crate stands outside the workspace (plain cargo cannot link
@@ -11,10 +11,7 @@ echo "--- unsafe audit (no handwritten unsafe blocks/fns/impls permitted) ---"
 if grep -rnE "unsafe[[:space:]]*(\{|\(|fn|impl|trait|extern)" bindings/python-native/src; then
   echo "handwritten unsafe in binding sources"; exit 1;
 fi
-# M059: narrowest compiler-enforceable PyO3 boundary. No crate-root
-# inner allowance may exist; the macro-facing module allows exactly its
-# generated FFI glue while the crate root and every ordinary
-# implementation module deny unsafe.
+# The macro bridge needs the only unsafe allowance; all other code stays denied.
 if grep -n '#!\[allow(unsafe_code)\]' bindings/python-native/src/lib.rs; then
   echo "crate-root allow(unsafe_code) forbidden; keep the boundary scoped"; exit 1;
 fi
@@ -43,8 +40,7 @@ esac
 if [ -n "${EGGCHAOS_NATIVE_TARGET:-}" ]; then
   NATIVE_TARGET="--target $EGGCHAOS_NATIVE_TARGET"
 fi
-# M059: --locked honors the committed python-native Cargo.lock
-# explicitly: lock drift fails instead of silently re-resolving.
+# Use the committed Cargo.lock so drift fails instead of re-resolving.
 (cd bindings/python-native && maturin build --locked $NATIVE_TARGET --out "$WORK/wheels")
 WHEEL="$(ls "$WORK"/wheels/*.whl | head -1)"
 python3 -c "import zipfile,sys; names = zipfile.ZipFile('$WHEEL').namelist(); assert any(n.endswith('.abi3.so') for n in names), names; print('abi3 wheel ok')"

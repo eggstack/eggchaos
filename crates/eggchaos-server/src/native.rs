@@ -1,12 +1,4 @@
-//! Server adapters from protocol wire DTOs into the runtime model.
-//!
-//! The stable `/v1` JSON contract lives in `eggchaos-protocol`. This module
-//! re-exports those DTOs so existing `eggchaos_server::*` imports keep
-//! compiling, and adds the server-side assembly that the protocol crate
-//! must not own: `ProxySpec` construction, live-policy wiring, runtime
-//! view mapping, and limit assembly. There is exactly one DTO definition
-//! per wire type (in the protocol crate) and exactly one runtime assembly
-//! per DTO family (here).
+//! Adapters from protocol DTOs to server runtime models.
 
 use std::time::Duration;
 
@@ -28,9 +20,6 @@ use crate::{
 };
 
 /// Assemble a stream proxy definition from its wire request.
-///
-/// Wire bounds are checked by the protocol DTO first; runtime identity and
-/// plan validation remain the `ProxySpec` authority.
 pub fn proxy_request_into_spec(request: NativeProxyRequestV1) -> Result<ProxySpec, String> {
     request.validate()?;
     let mut proxy = ProxySpec::new(request.name, request.listen, request.upstream);
@@ -177,10 +166,6 @@ impl From<crate::ScenarioRunRecord> for ScenarioRunV1 {
 }
 
 /// Assemble a datagram proxy definition from its wire request.
-///
-/// Wire bounds, queue limits, fault conversion, and cross-direction ID
-/// uniqueness are checked by the protocol DTO first; policy wiring and
-/// global association validation remain the server authority.
 pub fn datagram_proxy_request_into_spec(
     request: NativeDatagramProxyRequestV1,
 ) -> Result<DatagramProxySpec, String> {

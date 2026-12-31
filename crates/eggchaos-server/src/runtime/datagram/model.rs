@@ -282,8 +282,7 @@ pub(crate) struct AssociationRecord {
     pub(crate) downstream_evidence: DatagramEvidence,
 }
 impl AssociationRecord {
-    // M059: millisecond snapshots saturate at `u64::MAX`; truncation is the
-    // documented saturation bound, not data loss.
+    // Millisecond snapshots saturate at `u64::MAX` rather than wrapping.
     #[allow(clippy::cast_possible_truncation)]
     pub(crate) fn snapshot(&self, now: Instant) -> DatagramAssociationSnapshot {
         DatagramAssociationSnapshot {

@@ -1,17 +1,4 @@
 #!/usr/bin/env sh
-# M067 regression: hosted required-status-check contract.
-#
-# Proves scripts/check_ci_required_checks.py still:
-# - passes its inline fixture (matrix expansion, duplicate trigger,
-#   concurrency, and renamed-job negative cases);
-# - passes on the real tree, where .github/required-checks.json records
-#   the sixteen main-protection contexts from ruleset 27505299;
-# - fails closed when a producing job is renamed, when the unqualified
-#   push trigger returns, and when the recorded strict policy is dropped.
-#
-# It also proves the wiring: scripts/check.sh invokes this test script and
-# the language-clients CI job invokes the bare --check, so removing either
-# still trips the other. Stdlib Python + POSIX sh only.
 set -eu
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -24,19 +11,15 @@ CHECK_SH="$REPO_ROOT/scripts/check.sh"
 [ -f "$GUARD" ] || fail "missing guard: $GUARD"
 [ -f "$CONTRACT" ] || fail "missing contract: $CONTRACT"
 
-# 1. Inline fixture: valid layout passes; each drift case fails.
 python3 "$GUARD" --fixture || fail "fixture self-test failed"
 
-# 2. Real-tree check: every recorded context is still produced.
 python3 "$GUARD" --check || fail "real-tree --check failed"
 
-# 3. The contract records the live ruleset identity and policy.
 grep -q '"id": 27505299' "$CONTRACT" \
   || fail "contract must record ruleset 27505299"
 grep -q '"strict_required_status_checks_policy": true' "$CONTRACT" \
   || fail "contract must record strict required-status-checks policy"
 
-# 4. Negative drift cases on a throwaway copy of the real tree.
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 cp -R "$REPO_ROOT/.github" "$WORK/.github"
@@ -91,11 +74,8 @@ contract.write_text(original, encoding="utf-8")
 assert guard.check_tree(work) == [], guard.check_tree(work)
 PY
 
-# 5. Wiring: this test must run from scripts/check.sh ...
 grep -q "test_ci_required_checks\.sh" "$CHECK_SH" \
   || fail "scripts/check.sh must invoke test_ci_required_checks.sh"
-# ... and the bare --check independently in the language-clients job, so
-# removing the local check still trips CI.
 if ! awk '
   /^  language-clients:$/ { in_job=1; next }
   /^  [a-zA-Z][a-zA-Z0-9_-]*:$/ { in_job=0 }

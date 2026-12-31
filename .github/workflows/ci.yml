@@ -1,36 +1,26 @@
 name: CI
 
-# M059: least-privilege default. No job publishes releases, pushes
-# commits, or writes packages; attestations are not used in CI.
+# Jobs only read repository contents; none publish or write packages.
 permissions:
   contents: read
 
-# M067: push is scoped to the default branch. An unqualified push
-# produced a second full run for every pull-request branch, doubling
-# hosted runner demand for no qualifying value: pull_request is the
-# trigger whose contexts feed the ruleset. pull_request stays
-# unqualified so forked and Dependabot branches are still validated.
+# Restrict push runs to main; pull_request also validates fork and Dependabot branches.
 on:
   push:
     branches: [main]
   pull_request:
 
-# M067: a superseded run on the same ref is cancelled promptly instead
-# of occupying a runner until its job timeout. The newest run for a ref
-# is always the qualifying one.
+# Cancel superseded runs on the same ref to free runners for the newest run.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   check:
-    # Hard bound: one stuck test once burned 4+ hours per platform on every
-    # push (cargo runs test binaries serially). No job may burn a runner
-    # longer than this; the suite completes in minutes when healthy.
+    # Bound stuck tests so they cannot occupy a hosted runner indefinitely.
     timeout-minutes: 25
     env:
-      # Keep async socket-heavy tests below the per-process descriptor limits
-      # on developer and hosted runners while still exercising concurrency.
+      # Stay below per-process descriptor limits while exercising concurrency.
       RUST_TEST_THREADS: 4
     strategy:
       fail-fast: true
@@ -40,8 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # No authenticated Git operation follows checkout in any
-          # job, so do not persist the token in the local git config.
+          # No authenticated Git follows checkout; do not retain its token.
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable (master 2026-11-15)
         with:
@@ -50,15 +39,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo install cargo-audit --locked --version 0.23.0
       - run: cargo install cargo-deny --locked --version 0.21.0
-      # M048 Tier A: cheap M047 Git-state provenance contract on Linux and
-      # macOS only. POSIX `sh` script; Windows runner is intentionally
-      # skipped (M048 must not claim Windows POSIX-shell coverage).
       - name: "M048 Tier A: bench provenance Git-state contract"
         if: runner.os != 'Windows'
         run: sh scripts/tests/test_bench_provenance.sh
-      # M055 release tag/version agreement guard: cheap POSIX sh +
-      # stdlib Python structural/behavioral contract on Linux and macOS
-      # only (same Windows gate as the M048 Tier A POSIX script).
       - name: "M055: release tag/version agreement guard"
         if: runner.os != 'Windows'
         run: sh scripts/tests/test_release_tag_version.sh
@@ -71,12 +54,7 @@ jobs:
       - run: cargo audit --deny warnings
       - run: cargo deny check advisories licenses bans sources
   performance-provenance:
-    # M048 Tier B: shortened M047 artifact-level stream/probe/datagram
-    # qualification on Linux only. Reuses the existing benchmarks cache
-    # via Swatinem/rust-cache so cold release builds are one-shot per
-    # branch; tightened 12-minute bound (under the 25-minute check bound)
-    # keeps the dedicated job well below the global CI timeout. Schema/
-    # wrapper qualification only — no throughput-value assertions.
+    # Isolated Linux qualification has a shorter bound than the CI matrix.
     timeout-minutes: 12
     env:
       RUST_TEST_THREADS: 4
@@ -84,8 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # No authenticated Git operation follows checkout in any
-          # job, so do not persist the token in the local git config.
+          # No authenticated Git follows checkout; do not retain its token.
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable (master 2026-11-15)
         with:
@@ -94,8 +71,6 @@ jobs:
       - name: "M048 Tier B: bench provenance artifact qualification"
         run: sh scripts/tests/test_bench_provenance_artifacts.sh
   language-clients:
-    # M033 native-control SDKs: derivation drift + unit gates + real-server
-    # cross-language qualification + package artifact builds (no publication).
     timeout-minutes: 25
     strategy:
       fail-fast: true
@@ -107,8 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # No authenticated Git operation follows checkout in any
-          # job, so do not persist the token in the local git config.
+          # No authenticated Git follows checkout; do not retain its token.
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable (master 2026-11-15)
         with:
@@ -120,71 +94,24 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
-      # M059: exact-version CI tooling. The constraint file owns the
-      # tested graph; Dependabot proposes updates.
       - run: pip install -r .github/python-ci/requirements.txt
       - run: sh scripts/tests/test_cleanup_traps.sh
       - run: sh scripts/tests/test_fetch_toxiproxy_post_v2_12_contract.sh
-      # M048 WP6: structural guard against accidental CI de-integration of
-      # the M047 provenance tests. Lives in language-clients (not in
-      # check or the dedicated provenance job itself) so a regression in
-      # those jobs still triggers this independent check.
       - run: sh scripts/tests/test_ci_provenance_integration.sh
-      # M053: structural guard against removing the cheap planning-state
-      # drift check from `check`. Runs here (not in `check` itself) so a
-      # regression in the local check still triggers this independent
-      # check. Python stdlib only, well under one second on normal
-      # hardware.
       - run: python3 scripts/check_planning_state.py --check
-      # M055: version-coherence guard against manifest/tag drift.
-      # Runs here (not in `check` itself) so removing the local check
-      # still trips this independent check. Python stdlib only, well
-      # under one second on normal hardware.
       - run: python3 scripts/check_version_coherence.py --check
-      # M059: workspace lint-inheritance guard against a future member
-      # omitting `[lints] workspace = true`. Runs here (not in `check`
-      # itself) so removing the local check still trips this
-      # independent check. Python stdlib only, well under one second
-      # on normal hardware.
       - run: python3 scripts/check_lint_inheritance.py --check
-      # M059: first-party lockfile-coherence guard against drift
-      # between the four committed Cargo lockfiles. Runs here (not in
-      # `check` itself) so removing the local check still trips this
-      # independent check. Python stdlib only, well under one second
-      # on normal hardware.
+      - run: python3 scripts/check_comment_style.py --check
       - run: python3 scripts/check_lock_coherence.py --check
-      # M059: immutable-action / least-privilege guard against moving
-      # action tags and missing permission scopes. Runs here (not in
-      # `check` itself) so removing the local check still trips this
-      # independent check. Python stdlib only, well under one second
-      # on normal hardware.
       - run: python3 scripts/check_action_pins.py --check
-      # M067: hosted required-status-check contract. Records the
-      # `main-protection` ruleset contexts in
-      # `.github/required-checks.json` and proves ci.yml still produces
-      # every one, scopes `push` to `main`, and cancels superseded runs
-      # on the same ref. Runs here (not in `check` itself) so removing
-      # the local check still trips this independent check. Python
-      # stdlib only, well under one second.
       - run: python3 scripts/check_ci_required_checks.py --check
-      # M060: release-state / current-doc drift guard. Derives the
-      # published-release / pre-publication-hardening milestone
-      # closure from `plans/registry.md` and asserts that a small
-      # named set of live documents records that state and does not
-      # reintroduce the pre-publication / "do not tag" / stale
-      # tooling prose. Runs here (not in `check` itself) so removing
-      # the local check still trips this independent check. Python
-      # stdlib only, well under one second on normal hardware.
       - run: python3 scripts/check_release_state_docs.py --check
       - run: ./scripts/check_openapi.sh
       - run: ./scripts/check_python_client.sh
       - run: ./scripts/check_typescript_client.sh
       - run: ./scripts/qualify_language_clients.sh
   python-native:
-    # M035 hosted native-Python gate: safe facade + binding audit/build +
-    # abi3 import/runtime smoke + remote/native conformance on
-    # native-host wheels. Kept separate so Rust and remote-SDK gates stay
-    # independent of Python packaging availability.
+    # Separate native builds keep Rust and SDK gates independent of Python packaging.
     timeout-minutes: 25
     strategy:
       fail-fast: true
@@ -195,8 +122,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # No authenticated Git operation follows checkout in any
-          # job, so do not persist the token in the local git config.
+          # No authenticated Git follows checkout; do not retain its token.
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable (master 2026-11-15)
         with:
@@ -205,17 +131,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      # M059: exact-version CI tooling (see .github/python-ci/requirements.txt).
       - run: pip install -r .github/python-ci/requirements.txt
       - run: cargo install cargo-audit --locked --version 0.23.0
       - run: ./scripts/check_python_native.sh
       - run: ./scripts/qualify_python_native.sh
   api-gate:
-    # M059 Rust public-API regression gate: zero drift vs the M059
-    # activation snapshot plus the pinned M057 census (see
-    # scripts/qualify_rust_api.sh). Runs on a current stable toolchain,
-    # never the 1.89 MSRV compiler. Full history is required: the tool
-    # compares against the M057 and activation revisions.
+    # Full history and stable Rust are required to compare pinned API baselines.
     timeout-minutes: 25
     runs-on: ubuntu-latest
     env:
@@ -223,9 +144,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history: semver baselines are git revisions.
+          # Full history is needed to compare API baselines by git revision.
           fetch-depth: 0
-          # No authenticated Git operation follows checkout.
+          # No authenticated Git follows checkout; do not retain its token.
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable (master 2026-11-15)
         with:

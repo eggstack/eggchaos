@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# M033 Python client gate: regeneration drift + unit tests (no server).
+# Python client gate: regeneration drift + unit tests (no server).
 set -eu
 python3 scripts/sync_sdk_contract.py
 git diff --exit-code -- bindings/_contract/operations.json \

@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# M034 binding qualification: remote/native conformance plus
-# startup/control overhead measurements (recorded, not budgeted).
+# Binding qualification: remote/native conformance plus recorded startup and
+# control overhead measurements.
 set -eu
 cargo build -p eggchaos-cli --locked
 WORK="$(mktemp -d)"
@@ -45,9 +45,7 @@ EOF
 SERVER_PID=$!
 ADMIN=""
 for _ in $(seq 1 100); do
-  # M059: require a complete admin=IP:PORT match; a bare `admin=`
-  # prefix could capture a torn log line without port digits (see
-  # qualify_language_clients.sh).
+  # Match full admin=IP:PORT so a torn log line cannot yield a portless address.
   ADMIN="$(grep -oE 'admin=127\.0\.0\.1:[0-9]+' "$WORK/server.log" | tail -1 | cut -c7- || true)"
   if [ -n "$ADMIN" ]; then break; fi
   sleep 0.1
@@ -55,7 +53,7 @@ done
 if [ -z "$ADMIN" ]; then
   echo "server did not report an admin address"; cat "$WORK/server.log"; exit 1
 fi
-# M059: --locked honors the committed python-native Cargo.lock explicitly.
+# --locked honors the committed python-native Cargo.lock.
 (cd bindings/python-native && maturin build --locked ${NATIVE_TARGET:-} --out "$WORK/wheels")
 WHEEL="$(ls "$WORK"/wheels/*.whl | head -1)"
 pip install --quiet --target "$WORK/pylibs" --no-deps "$WHEEL"

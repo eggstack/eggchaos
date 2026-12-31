@@ -11,8 +11,7 @@ use crate::{ControlState, EggchaosError};
 pub struct Scenario {
     /// Scenario schema version.
     pub version: u32,
-    /// Explicit run seed recorded in evidence and mixed into published
-    /// policy seed namespaces.
+    /// Explicit run seed recorded in evidence and mixed into published policy seed namespaces.
     pub seed: u64,
     /// Relative control events.
     pub events: Vec<ScenarioEvent>,
@@ -28,9 +27,6 @@ pub struct ScenarioEvent {
 }
 
 /// Supported scenario actions, shared with Scenario V2 schedules.
-///
-/// The single authority lives in `eggchaos_experiment`; this re-export
-/// keeps existing `crate::scenario::ScenarioAction` paths working.
 pub use eggchaos_experiment::ScenarioAction;
 
 /// Observable scenario run lifecycle.
@@ -131,10 +127,7 @@ async fn validate_action(
             state.get_datagram_proxy(proxy).await.ok_or_else(|| {
                 EggchaosError::InvalidProxy("scenario datagram proxy not found".into())
             })?;
-            let other_direction = match direction {
-                Direction::Upstream => Direction::Downstream,
-                Direction::Downstream => Direction::Upstream,
-            };
+            let other_direction = direction.opposite();
             let (other, _, _) = state
                 .get_datagram_plan(proxy, other_direction)
                 .await
@@ -214,13 +207,7 @@ async fn validate_action(
     Ok(())
 }
 
-/// Drive one owned scenario run to completion, cancellation, or fail-fast
-/// failure. Every event applies to the currently live plans (never a
-/// stale snapshot) and publishes with an expected-generation guard, so a
-/// concurrent manual publication fails the run instead of being silently
-/// overwritten.
-// M059: single event-dispatch loop; splitting would fork the per-event
-// generation-guard control flow.
+/// Drive a scenario run to completion, cancellation, or failure.
 #[allow(clippy::too_many_lines)]
 pub async fn drive_scenario_run(
     state: ControlState,
@@ -298,10 +285,7 @@ pub async fn drive_scenario_run(
                             return;
                         }
                     }
-                    let other_direction = match direction {
-                        Direction::Upstream => Direction::Downstream,
-                        Direction::Downstream => Direction::Upstream,
-                    };
+                    let other_direction = direction.opposite();
                     let (other, _, _) = match state.get_datagram_plan(&proxy, other_direction).await
                     {
                         Ok(value) => value,
@@ -369,15 +353,9 @@ pub async fn drive_scenario_run(
                     return;
                 }
             };
-            // Re-check cross-direction uniqueness after publish: the
-            // pre-publish check raced with concurrent publishes to the
-            // other direction. A duplicate now fails visibly instead of
-            // silently shadowing path lookups.
+            // Recheck after publication to catch concurrent opposite-direction changes.
             if matches!(&event.action, ScenarioAction::SetDatagramPlan { .. }) {
-                let other_direction = match direction {
-                    Direction::Upstream => Direction::Downstream,
-                    Direction::Downstream => Direction::Upstream,
-                };
+                let other_direction = direction.opposite();
                 if let Ok((other_plan, _, _)) =
                     state.get_datagram_plan(&proxy, other_direction).await
                 {
@@ -413,10 +391,7 @@ pub async fn drive_scenario_run(
                     }
                 }
             }
-            let other_direction = match direction {
-                Direction::Upstream => Direction::Downstream,
-                Direction::Downstream => Direction::Upstream,
-            };
+            let other_direction = direction.opposite();
             let Ok((_, other_generation, _)) =
                 state.get_datagram_plan(&proxy, other_direction).await
             else {
@@ -490,11 +465,7 @@ pub async fn drive_scenario_run(
                 unreachable!()
             }
         };
-        // The scenario seed participates in deterministic engine decisions
-        // through the published seed namespace, derived purely from
-        // (seed, run, event) with no scheduling input. Only the target
-        // direction publishes, so the other direction keeps its plan,
-        // generation, and namespace.
+        // Derive the policy namespace from (seed, run, event), never scheduling input.
         let namespace = derive_policy_seed(scenario.seed, run_id, index as u64);
         let published = state
             .publish_direction_expected(
@@ -555,11 +526,4 @@ async fn fail_run(state: &ControlState, run_id: u64, message: String) {
         })
         .await;
     state.remove_scenario_token(run_id).await;
-}
-
-/// Keep the ID type in the scenario API documentation without duplicating a
-/// second parser for fault IDs.
-#[allow(dead_code)]
-fn _fault_id(value: String) -> Result<FaultId, eggchaos_core::ValidationError> {
-    FaultId::new(value)
 }

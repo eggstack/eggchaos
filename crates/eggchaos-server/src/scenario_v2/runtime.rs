@@ -1,12 +1,4 @@
-//! Server wiring for the shared v2 schedule driver.
-//!
-//! The schedule-execution authority is `eggchaos_experiment::drive`,
-//! shared with embedded harnesses. This module adapts the server's
-//! `ControlState` to the consumer-neutral [`PolicyTarget`] contract
-//! and translates the generic outcome back into the server's run
-//! record. There is no second generation store and no divergent
-//! scheduling semantic: strict/live ownership, absolute deadlines,
-//! and CAS-safe cleanup behave exactly as the shared driver defines.
+//! Server adapter for the shared Scenario V2 schedule driver.
 
 use eggchaos_experiment::PolicyTarget;
 use eggchaos_experiment::{
@@ -18,11 +10,6 @@ use eggchaos_experiment::{
 use crate::runtime::ControlError;
 use crate::ControlState;
 
-/// `ControlState` adapted to the shared [`PolicyTarget`] contract.
-///
-/// Delegates to the existing publication methods, so canonical proxy
-/// state, global generations, and expected-generation guards stay in
-/// the one `ControlState` authority.
 #[derive(Clone)]
 struct ControlStateTarget {
     state: ControlState,
@@ -165,9 +152,6 @@ impl PolicyTarget for ControlStateTarget {
     }
 }
 
-/// Map a `ControlError` publication failure onto the bounded target
-/// categories. Conflicts re-read the live generation for an exact
-/// `expected/found` pair.
 async fn map_publish_error(
     target: &ControlStateTarget,
     resource: &ScheduleResource,
@@ -192,9 +176,6 @@ async fn map_publish_error(
     }
 }
 
-/// Run-record sink: appends each applied event to the server's bounded
-/// run record in compiled order, preserving per-event visibility on
-/// failure and cancellation.
 struct RunRecordSink {
     state: ControlState,
     run_id: u64,
@@ -208,14 +189,7 @@ impl EventSink for RunRecordSink {
     }
 }
 
-/// Drive one owned v2 schedule run to completion, cancellation, or
-/// fail-fast failure through the shared experiment driver.
-///
-/// Preparation (compile, capability validation, initial snapshots)
-/// publishes nothing. The epoch is captured at run entry, preserving
-/// the historical run-entry timing anchor. Per-event evidence
-/// accumulates in the run record through `append_schedule_v2_event`;
-/// the record remains the single source of truth.
+/// Drive one Scenario V2 schedule run to completion, cancellation, or failure.
 pub(crate) async fn drive_schedule_v2_run(
     state: ControlState,
     run_id: u64,
@@ -231,13 +205,9 @@ pub(crate) async fn drive_schedule_v2_run(
     let target = ControlStateTarget {
         state: state.clone(),
     };
-    // Capture the epoch before preparation so prepare latency never shifts
-    // absolute deadlines into spurious `late_by_ns`.
+    // Capture the epoch before preparation so latency cannot shift deadlines.
     let gate = EpochGate::started();
     let epoch = gate.epoch().expect("started gate holds an epoch");
-    // Preparation publishes nothing; on failure the run ends Failed
-    // with an empty cleanup over the schedule's own cleanup policy,
-    // mirroring the previous driver exactly.
     let cleanup_policy = compiled.cleanup;
     let prepared = match PreparedExperiment::prepare_compiled(compiled, target).await {
         Ok(prepared) => prepared,

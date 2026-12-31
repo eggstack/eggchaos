@@ -67,7 +67,7 @@ work supersedes them:
   which is exactly why M057 exists.
 - **M061 is closed** as the M060 closure-evidence/plan-status consistency corrective, on exact candidate `9791375` with hosted run `37366364200` green 15/15. It changed planning/evidence guards only and reconciled the M060 hosted-CI lineage plus 24 divergent plan headers; production and release surfaces stayed frozen.
 - **M062 closed** the `v0.2.1` patch release on exact candidate `b0bc9b1` (ordinary CI `43516207980`, 15/15; pre-tag dispatch `43517314319`, 7/7; tag release `43520281822`, 7/7). It published the eight Rust crates, attached the five tag-run binaries and checksums, verified a clean-cache CLI install, and reconciled current release documentation.
-- **M069 closed** the current `v0.2.2` patch release on exact candidate `0a5708` (ordinary CI, pre-tag dispatch, and tag release all green). It bumped first-party metadata to `0.2.2`, published the eight Rust crates, attached the five tag-run binaries and checksums, verified a clean-cache CLI install, and updated current release documentation. The release also ships the control-plane hardening merged as `97d18cf` (PR #75), whose own milestones M063 and M065 stay active. M000–M062 and M066–M069 are closed; M063 and M065 are active, and M064 is blocked by unavailable GitHub Free-plan security features (see `plans/registry.md`).
+- **M069 closed** the current `v0.2.2` patch release on exact candidate `0a5708` (ordinary CI, pre-tag dispatch, and tag release all green). It bumped first-party metadata to `0.2.2`, published the eight Rust crates, attached the five tag-run binaries and checksums, verified a clean-cache CLI install, and updated current release documentation. The release also ships the control-plane hardening merged as `97d18cf` (PR #75), whose own milestones M063 and M065 stay active. M000–M062 and M066–M069 are closed; M063, M065, M070, and M071 are active, and M064 is blocked by unavailable GitHub Free-plan security features (see `plans/registry.md`).
 - **M060 closed** the post-release documentation/status and drift-guard cleanup
   corrective (candidate `e897cc4`). It changed no Rust source, manifest,
   lockfile, OpenAPI, generated contract, or package version; it added
@@ -283,7 +283,7 @@ checkout sets `persist-credentials: false` — all three enforced by
 
 ## Deep-dive index
 
-Each file is a focused review handoff for one discrete area. All ten were
+Each file is a focused review handoff for one discrete area. All eleven were
 re-verified against the current source.
 
 | # | Deep dive | Covers |
@@ -298,6 +298,7 @@ re-verified against the current source.
 | 8 | [Embedding and native bindings](embedding-native.md) | `eggchaos-embed` coarse facade (lifecycle, blocking contract, shared datagram authority) and the `eggchaos-native` PyO3/maturin pilot. |
 | 9 | [Verification and qualification](verification-qualification.md) | Test layers, `fuzz/` (9 targets), `benchmarks/`, `qualification/` snapshots, the Tokio-time and wall-clock tolerance policy, and the incomplete-evidence rule. |
 | 10 | [Tooling, release, and repo governance](tooling-distribution.md) | The full `scripts/` catalog, the 5-job CI matrix, the release `release-contract` DAG, publish order, and the planning/version dual-wiring guards. |
+| 11 | [Code style and comments](code-style.md) | Comment house style, `rustfmt`/clippy authority, planning-artifact ban, and the `check_comment_style.py` guard. |
 
 ## Canonical references
 
@@ -314,7 +315,7 @@ re-verified against the current source.
 ## Focused verification commands
 
 ```sh
-./scripts/check.sh                    # full local gate (8 guards + fmt/clippy/test/doc)
+./scripts/check.sh                    # full local gate (11 guards + fmt/clippy/test/doc)
 ./scripts/check_openapi.sh            # protocol/OpenAPI drift — reports paths + operations
 cargo test -p eggchaos-core --all-features
 cargo test -p eggchaos-toxiproxy --all-features
@@ -322,6 +323,7 @@ cargo test -p eggchaos-eggfetch --all-features   # add --features http2 for the 
 sh scripts/tests/test_bench_provenance.sh       # M047/M048 Tier A (cheap)
 python3 scripts/check_planning_state.py --check  # M053 planning-state drift (cheap)
 python3 scripts/check_version_coherence.py --check  # M055 version coherence (cheap)
+python3 scripts/check_comment_style.py --check  # comment house style (cheap)
 ```
 
 <!-- BEGIN eggchaos:planning-state -->
@@ -337,12 +339,14 @@ python3 scripts/check_version_coherence.py --check  # M055 version coherence (ch
 **Active (in flight):**
 - `M063` (active; plan `063-control-plane-exposure-and-authentication-hardening.md`)
 - `M065` (active; plan `065-residual-runtime-and-qualification-tooling-hardening.md`)
+- `M070` (active; plan `070-code-comment-house-style-and-reduction.md`)
+- `M071` (active; plan `071-code-quality-and-rust-style-improvements.md`)
 
 **Blocked (waiting on a predecessor closure):**
 - M064
 
 **Highest closed milestone:** `M069` (see registry for closure evidence).
 
-**Execution order:** `M063`, `M065`
+**Execution order:** `M063`, `M065`, `M070`, `M071`
 
 <!-- END eggchaos:planning-state -->

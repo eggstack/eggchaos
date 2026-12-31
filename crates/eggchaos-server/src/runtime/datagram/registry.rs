@@ -1,7 +1,5 @@
-//! Datagram control authority: proxy definitions, listener ownership, the
-//! association registry, and bounded history. `DatagramRuntime` is the single
-//! mutation authority; association workers and the listener supervisor act
-//! through it and never duplicate registry state.
+//! Datagram control authority for proxy, listener, and association state.
+//! Workers use this registry rather than maintaining duplicate state.
 use std::{
     collections::{HashMap, VecDeque},
     net::SocketAddr,
@@ -197,7 +195,7 @@ impl DatagramRuntime {
                 return Err(DatagramRuntimeError::NotFound(spec.name));
             }
         }
-        Ok(proxy_view(&state, running.then_some(bound), running).await)
+        Ok(proxy_view(&state, running.then_some(bound), running))
     }
 
     /// Stop a listener and its associations while retaining the definition.
@@ -239,8 +237,7 @@ impl DatagramRuntime {
                     &managed.state,
                     managed.listener.as_ref().map(|x| x.bound),
                     true,
-                )
-                .await);
+                ));
             }
             let listen = managed
                 .state
@@ -272,8 +269,7 @@ impl DatagramRuntime {
                 &managed.state,
                 managed.listener.as_ref().map(|x| x.bound),
                 true,
-            )
-            .await);
+            ));
         }
         if managed.cancel_start {
             owner.drain_on_exit.store(false, Ordering::Release);
@@ -286,7 +282,7 @@ impl DatagramRuntime {
             ));
         }
         managed.listener = Some(owner);
-        Ok(proxy_view(&state, Some(bound), true).await)
+        Ok(proxy_view(&state, Some(bound), true))
     }
 
     /// Remove the definition, stop the listener, and join every association task.
@@ -311,14 +307,11 @@ impl DatagramRuntime {
         let proxies = self.inner.proxies.lock().await;
         let mut views = Vec::with_capacity(proxies.len());
         for managed in proxies.values() {
-            views.push(
-                proxy_view(
-                    &managed.state,
-                    managed.listener.as_ref().map(|x| x.bound),
-                    managed.listener.is_some(),
-                )
-                .await,
-            );
+            views.push(proxy_view(
+                &managed.state,
+                managed.listener.as_ref().map(|x| x.bound),
+                managed.listener.is_some(),
+            ));
         }
         views.sort_by(|a, b| a.name.cmp(&b.name));
         views
@@ -328,22 +321,17 @@ impl DatagramRuntime {
     pub async fn proxy(&self, name: &str) -> Option<DatagramProxyView> {
         let proxies = self.inner.proxies.lock().await;
         let managed = proxies.get(name)?;
-        Some(
-            proxy_view(
-                &managed.state,
-                managed.listener.as_ref().map(|owner| owner.bound),
-                managed.listener.is_some(),
-            )
-            .await,
-        )
+        Some(proxy_view(
+            &managed.state,
+            managed.listener.as_ref().map(|owner| owner.bound),
+            managed.listener.is_some(),
+        ))
     }
 
     /// Update listener/target/lifecycle settings. Address changes bind a
     /// replacement listener before stopping the current one; target changes
     /// retain the listener but cancel existing associations so only future
     /// associations use the new fixed target.
-    // M059: single bind-before-stop update transaction; splitting would fork
-    // the prebind/stop/publish sequencing.
     #[allow(clippy::too_many_lines)]
     pub async fn update_proxy(
         &self,
@@ -461,9 +449,8 @@ impl DatagramRuntime {
                 stop_association(&state, association, true).await;
             }
         } else {
-            // The `Sync` association registry's read guard is `!Send`, so
-            // the guard must not cross the below `drain_associations().await`.
-            // Acquire the guard, validate the cap, write the spec, then drop.
+            // The registry read guard is `!Send`; release it before awaiting
+            // `drain_associations`.
             {
                 let _associations = state
                     .associations
@@ -535,8 +522,7 @@ impl DatagramRuntime {
             &state,
             bound.or_else(|| managed.listener.as_ref().map(|owner| owner.bound)),
             managed.listener.is_some(),
-        )
-        .await)
+        ))
     }
 
     /// Read a directional plan and its generation/namespace as one snapshot.
@@ -720,15 +706,9 @@ impl DatagramRuntime {
         }
     }
 }
-// M059: `async` retained so view call sites share one await shape even
-// though the body is currently lock- and snapshot-only. Millisecond
-// snapshots saturate at `u64::MAX`; truncation is the documented bound.
-#[allow(clippy::unused_async, clippy::cast_possible_truncation)]
-async fn proxy_view(
-    state: &ProxyState,
-    bound: Option<SocketAddr>,
-    running: bool,
-) -> DatagramProxyView {
+// Millisecond snapshots saturate at `u64::MAX` rather than wrapping.
+#[allow(clippy::cast_possible_truncation)]
+fn proxy_view(state: &ProxyState, bound: Option<SocketAddr>, running: bool) -> DatagramProxyView {
     let spec = state
         .spec
         .read()

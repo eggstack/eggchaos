@@ -1,5 +1,4 @@
-//! Fixed-target TCP runtime, bounded connection registry, and native control
-//! model for eggchaos.
+//! Fixed-target proxy runtime and native control API.
 #![deny(unsafe_code)]
 
 mod admin;

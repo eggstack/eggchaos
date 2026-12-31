@@ -1,17 +1,7 @@
-//! M059 WP1: native admin authentication baseline regressions.
-//!
-//! The 2026-10-01 audit corrections under test: a non-loopback admin
-//! listener requires explicit `public_admin` opt-in plus a non-empty
-//! bearer token, and request authorization compares fixed-width
-//! SHA-256 digests instead of raw token bytes. These tests pin that
-//! behavior before dependency/workflow edits so later maintenance
-//! cannot regress the already-landed correctness fixes.
+//! Native admin authentication tests.
 
 use eggchaos_server::{AdminConfig, ControlState, NativeAdmin, NativeConfig};
 
-/// Documentation TEST-NET-1 address: never loopback, never routable.
-/// The insecure-bind guard fires before any socket bind, so this test
-/// needs no host network capability beyond loopback for the matrix.
 fn public_config(public_admin: bool, auth_token: Option<&str>) -> AdminConfig {
     AdminConfig {
         bind: "192.0.2.1:0".parse().expect("documentation test address"),
@@ -60,9 +50,6 @@ async fn public_bind_with_empty_token_is_rejected() {
     );
 }
 
-/// Request-level bearer matrix against a loopback listener with a
-/// configured token. Authorization applies whenever a token is set,
-/// regardless of loopback status.
 #[tokio::test]
 async fn bearer_authorization_matrix_enforces_configured_token() {
     let token = "m059-baseline-operator-token";
@@ -79,8 +66,6 @@ async fn bearer_authorization_matrix_enforces_configured_token() {
     let health = format!("http://{}/v1/health", handle.local_addr());
     let client = eggfetch_core::Client::builder().build();
 
-    // (authorization header value, expected status). `None` means the
-    // header is omitted entirely.
     let cases: &[(&str, u16)] = &[
         ("Basic b3BlcmF0b3I=", 403),
         ("Bearer wrong-token", 403),

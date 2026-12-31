@@ -1,26 +1,5 @@
-//! M031 cross-layer correlation fixture.
-//!
-//! Fully in-process demonstration of the intended downstream contract
-//! without importing any downstream product:
-//!
-//! ```text
-//! custom workload
-//!    -> EggFetch
-//!    -> custom route-authoritative inner Dialer
-//!    -> M029 chaos adapter
-//!    -> local test service
-//!
-//! Scenario V2
-//!    -> M030 prepared experiment
-//!    -> shared epoch
-//!    -> live policy publications
-//! ```
-//!
-//! The final assertion correlates schedule fingerprint/seed/
-//! execution key, event application/generation evidence, physical
-//! connection key, active fault evidence, and the workload-observed
-//! outcome. The fixture proves correlation, not exact kernel/network
-//! timing replay.
+//! In-process correlation test for scenario, transport, and workload evidence.
+//! It verifies policy correlation, not exact kernel or network timing replay.
 
 use std::num::NonZeroU64;
 use std::sync::{
@@ -99,8 +78,6 @@ async fn read_request_head(stream: &mut tokio::net::TcpStream) {
 const HTTP_OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok";
 
 #[tokio::test]
-// M059: cross-layer correlation must stay in one test to share the epoch,
-// workload, and evidence; splitting would fork the correlated assertions.
 #[allow(clippy::too_many_lines)]
 async fn cross_layer_experiment_correlates_schedule_and_transport() {
     // Local test service speaking keep-alive HTTP/1.1.
@@ -122,7 +99,6 @@ async fn cross_layer_experiment_correlates_schedule_and_transport() {
         }
     });
 
-    // Transport: EggFetch -> route dialer -> M029 chaos adapter.
     let route = ServiceRouteDialer {
         service,
         dials: Arc::new(AtomicU64::new(0)),
@@ -134,7 +110,6 @@ async fn cross_layer_experiment_correlates_schedule_and_transport() {
         .with_observer(observer.clone());
     let workload_dialer = dialer.clone();
 
-    // Experiment: one resource bound to the adapter's live policies.
     let target = StreamPolicyTarget::new();
     target
         .register(
@@ -194,8 +169,6 @@ async fn cross_layer_experiment_correlates_schedule_and_transport() {
     let epoch = gate.start();
     assert_eq!(gate.epoch(), Some(epoch));
 
-    // Caller workload on the same clock: two sequential keep-alive
-    // requests through EggFetch over the impaired physical stream.
     let client = eggfetch_core::Client::builder()
         .dialer(workload_dialer)
         .build();
@@ -220,7 +193,6 @@ async fn cross_layer_experiment_correlates_schedule_and_transport() {
         .expect("experiment stalled")
         .unwrap();
 
-    // Correlate every layer.
     assert_eq!(outcome.status, ScheduleRunStatus::Completed);
     assert_eq!(outcome.applied, 2);
     assert_eq!(outcome.evidence.schedule_fingerprint, fingerprint);
@@ -231,8 +203,6 @@ async fn cross_layer_experiment_correlates_schedule_and_transport() {
     assert_eq!(events[0].action, "set-plan");
     assert_eq!(events[0].upstream_generation, 2);
 
-    // Transport: one physical dial (keep-alive reuse), one key, live
-    // fault evidence matching the schedule publication.
     assert_eq!(route.dials.load(Ordering::SeqCst), 1);
     let records = observer.records();
     assert_eq!(records.len(), 1);
@@ -243,7 +213,6 @@ async fn cross_layer_experiment_correlates_schedule_and_transport() {
     assert_eq!(snapshot.upstream.active_faults.len(), 1);
     assert_eq!(snapshot.upstream.active_faults[0].id, "inject");
 
-    // Workload-observed outcome under impairment.
     assert_eq!(bodies, vec![b"ok".to_vec(), b"ok".to_vec()]);
 
     server.abort();

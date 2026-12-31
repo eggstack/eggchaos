@@ -1,9 +1,4 @@
-//! Consumer-neutral scenario actions shared by Scenario V1 documents and
-//! Scenario V2 schedule events.
-//!
-//! These actions name directional stream/datagram policy targets only.
-//! They carry fault specifications and proxy identities; they never
-//! carry payload bytes, HTTP concepts, or downstream product models.
+//! Consumer-neutral stream and datagram policy actions for scenarios.
 
 use eggchaos_core::{DatagramFaultSpec, Direction, FaultSpec};
 use serde::{Deserialize, Serialize};

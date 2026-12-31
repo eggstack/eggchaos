@@ -53,9 +53,7 @@ fuzz_target!(|input: &[u8]| {
         let _ = value.validate();
     }
     if let Ok(value) = serde_json::from_slice::<RuntimeConfigV1>(input) {
-        // `validate` is the current admission-bounds entry (the pre-M032
-        // `limits()` assembler was removed by the protocol extraction);
-        // conversion must never panic on arbitrary DTO bytes.
+        // Validate parsed DTOs and exercise conversions on arbitrary input.
         let _ = value.validate();
         let _ = value.clone().relay_buffer();
         let _ = value.termination_grace();
@@ -64,8 +62,7 @@ fuzz_target!(|input: &[u8]| {
         let _ = value.validate();
     }
     if let Ok(value) = serde_json::from_slice::<ScenarioScheduleV2Dto>(input) {
-        // Parsing must never panic; conversion and compilation are
-        // total over the DTO and report bounded errors.
+        // Conversion and compilation must report errors rather than panic.
         if let Ok(source) = value.into_internal() {
             let _ = eggchaos_server::compile_schedule(&source);
         }

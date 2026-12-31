@@ -1,7 +1,5 @@
-//! Datagram association lifecycle: setup reservation/publication, the
-//! per-association worker loop, batched egress accounting, and teardown. The
-//! registry lock is never held across UDP socket setup; see
-//! [`resolve_association`].
+//! Datagram association setup, worker loop, accounting, and teardown.
+//! UDP socket setup runs outside the registry lock.
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
@@ -534,8 +532,6 @@ pub(crate) async fn resolve_association(
     }
 }
 
-// M059: single association-publication transaction; splitting would fork the
-// bind/connect/publish/rollback sequencing.
 #[allow(clippy::too_many_lines)]
 async fn publish_association(
     socket: Arc<UdpSocket>,
@@ -652,8 +648,6 @@ async fn publish_association(
     ))
 }
 
-// M059: `async` retained so setup/teardown call sites share one await
-// shape even though the body is currently lock-only.
 #[allow(clippy::unused_async)]
 async fn abandon_starting(
     state: &ProxyState,
@@ -701,9 +695,6 @@ pub(crate) async fn drain_associations(
         })
         .collect()
 }
-// M059: the association task owns the full ingress→upstream→egress
-// loop; splitting it would scatter the shutdown/drop ordering it exists
-// to keep together.
 #[allow(clippy::too_many_lines)]
 async fn association_loop(
     upstream_socket: UdpSocket,
@@ -797,9 +788,8 @@ async fn association_loop(
             } else { evidence_dirty = true; let mut r = record.lock().unwrap_or_else(std::sync::PoisonError::into_inner); r.send_errors = r.send_errors.saturating_add(1); },
             () = wait_deadline(next) => {},
         }
-        // Evidence snapshots move to this single observation point and only
-        // when admission, emission, or error state actually changed, instead
-        // of cloning both evidence records on every loop turn.
+        // Refresh evidence only after meaningful state changes, avoiding
+        // snapshots on every loop iteration.
         if evidence_dirty {
             update_evidence(&record, &upstream, &downstream);
         }
@@ -825,11 +815,8 @@ async fn wait_deadline(deadline: Option<Instant>) {
     }
 }
 
-/// Drain both schedulers and forward ready datagrams. Egress accounting is
-/// batched so each direction takes the record lock at most once no matter how
-/// many datagrams are ready. Returns true when cancellation requires the
-/// association loop to stop; `evidence_dirty` reports whether emission state
-/// changed.
+/// Drain both schedulers with batched egress accounting. Returns true when
+/// cancellation ends the loop and reports whether emission evidence changed.
 async fn emit_ready(
     context: &AssociationSendContext<'_>,
     upstream: &mut DatagramDirectionEngine,
@@ -848,10 +835,8 @@ async fn emit_ready(
     false
 }
 
-/// Forward upstream-ready datagrams toward the fixed target, batching egress
-/// counters into a single record update. A datagram cancelled mid-batch and
-/// everything after it count as administrative discards, matching the
-/// previous per-datagram cancellation accounting exactly.
+/// Forward upstream-ready datagrams with batched counters. Cancellation
+/// discards the current and remaining batch as administrative loss.
 async fn send_upstream(
     context: &AssociationSendContext<'_>,
     ready: Vec<DatagramScheduled>,
@@ -898,8 +883,7 @@ async fn send_upstream(
     false
 }
 
-/// Forward downstream-ready datagrams toward the client, with the same
-/// batched accounting as [`send_upstream`].
+/// Forward downstream-ready datagrams with batched accounting.
 async fn send_downstream(
     context: &AssociationSendContext<'_>,
     ready: Vec<DatagramScheduled>,

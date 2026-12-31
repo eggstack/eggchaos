@@ -1,14 +1,4 @@
-//! Shared monotonic experiment epoch gate.
-//!
-//! One [`EpochGate`] captures a single Tokio monotonic `Instant` and
-//! releases it to both the schedule driver and the caller workload.
-//! Every schedule deadline is `epoch + compiled_offset`, so the two
-//! sides share one schedule clock without any wall-clock or
-//! cross-process synchronization claim.
-//!
-//! Kernel packet transmission, task wake-up latency, and application
-//! processing remain observational. The gate synchronizes the schedule
-//! clock only.
+//! Shared monotonic epoch gate for schedule drivers and caller workloads.
 
 use std::sync::{Arc, OnceLock};
 
@@ -46,19 +36,14 @@ impl EpochGate {
         Self::default()
     }
 
-    /// Create a gate whose epoch is already captured (`Instant::now`).
-    /// Used when no caller coordination is needed (e.g. the standalone
-    /// server path, which preserves run-entry epoch semantics).
+    /// Create a gate with its epoch captured immediately.
     pub fn started() -> Self {
         let gate = Self::new();
         gate.start();
         gate
     }
 
-    /// Borrow a waiter for the schedule driver or a consumer task.
-    /// Waiters must be created before `start` only in the sense that
-    /// they observe retained state either way: a waiter created after
-    /// `start` resolves immediately.
+    /// Create a waiter that resolves when the epoch is captured.
     pub fn waiter(&self) -> EpochWaiter {
         EpochWaiter {
             inner: self.inner.clone(),
@@ -84,8 +69,7 @@ impl EpochWaiter {
     /// state if `start` already won.
     pub async fn await_epoch(&self) -> Instant {
         loop {
-            // Create the waiter before checking so a racing `start` between
-            // the check and the wait still wakes us (standard Tokio pattern).
+            // Register before checking to avoid missing a racing `start`.
             let notified = self.inner.notify.notified();
             tokio::pin!(notified);
             if let Some(epoch) = self.inner.epoch.get() {

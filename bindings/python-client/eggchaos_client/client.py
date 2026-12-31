@@ -26,7 +26,6 @@ from .models import (
 
 _OPERATIONS = {(op["method"], op["path"]) for op in _generated.OPERATIONS}
 
-
 class Client:
     """Remote control client for one eggchaos admin endpoint.
 
@@ -73,8 +72,6 @@ class Client:
         connection, self._connection = self._connection, None
         if connection is not None:
             connection.close()
-
-    # ------------------------------------------------------------ transport
 
     def _connect(self) -> http.client.HTTPConnection:
         if self._connection is None:
@@ -129,8 +126,6 @@ class Client:
     def _quote(value: str) -> str:
         return urllib.parse.quote(value, safe="")
 
-    # ---------------------------------------------------------------- service
-
     def health(self) -> dict[str, Any]:
         """GET /v1/health."""
         return self._request("GET", "/v1/health")
@@ -163,8 +158,6 @@ class Client:
         """POST /v1/reset."""
         return self._request("POST", "/v1/reset")
 
-    # ------------------------------------------------------------------ proxies
-
     def list_proxies(self) -> list[dict[str, Any]]:
         """GET /v1/proxies."""
         return self._request("GET", "/v1/proxies")
@@ -184,8 +177,6 @@ class Client:
     def delete_proxy(self, name: str) -> dict[str, Any]:
         """DELETE /v1/proxies/{name}."""
         return self._request("DELETE", f"/v1/proxies/{self._quote(name)}")
-
-    # ------------------------------------------------------------------- faults
 
     def list_faults(self, proxy: str) -> dict[str, Any]:
         """GET /v1/proxies/{name}/faults."""
@@ -231,8 +222,6 @@ class Client:
             "DELETE", f"/v1/proxies/{self._quote(proxy)}/faults/{self._quote(fault_id)}"
         )
 
-    # --------------------------------------------------------------- connections
-
     def list_connections(self) -> list[dict[str, Any]]:
         """GET /v1/connections."""
         return self._request("GET", "/v1/connections")
@@ -248,8 +237,6 @@ class Client:
     def history(self) -> list[dict[str, Any]]:
         """GET /v1/history."""
         return self._request("GET", "/v1/history")
-
-    # ---------------------------------------------------------------- scenarios
 
     def apply_scenario(self, scenario: ScenarioV1 | ScheduleV2 | dict[str, Any]) -> dict[str, Any]:
         """POST /v1/scenarios/apply (V1 document or V2 schedule)."""
@@ -273,8 +260,6 @@ class Client:
     def cancel_scenario(self, run_id: int) -> dict[str, Any]:
         """DELETE /v1/scenarios/{id}."""
         return self._request("DELETE", f"/v1/scenarios/{int(run_id)}")
-
-    # ----------------------------------------------------------------- datagrams
 
     def list_datagram_proxies(self) -> list[dict[str, Any]]:
         """GET /v1/datagram-proxies."""
@@ -359,8 +344,6 @@ class Client:
     def kill_datagram_association(self, association_id: int) -> dict[str, Any]:
         """DELETE /v1/datagram-associations/{id}."""
         return self._request("DELETE", f"/v1/datagram-associations/{int(association_id)}")
-
-    # ------------------------------------------------------------------ decoding
 
     @staticmethod
     def decode_stream_fault(data: dict[str, Any]) -> StreamFaultKind:

@@ -1,31 +1,8 @@
 #!/usr/bin/env python3
-"""Planning-state drift guard (M053).
+"""Validate generated planning-state blocks against the registry.
 
-This is the sole authority for the compact, mechanically-checked
-"current planning state" block in
-AGENTS.md / plans/README.md / plans/roadmap.md / architecture/overview.md.
-
-`plans/registry.md` remains the only hand-maintained source of truth
-for milestone state. This script:
-
-- parses the registry table with stdlib only;
-- validates that every numbered active plan has exactly one
-  registry row, that milestone numbers/plan filenames are unique
-  and ordered, that statuses come from the documented vocabulary,
-  and that dependencies reference known milestones or explicit
-  external/historical prerequisites;
-- validates (M061) that every registered numbered plan's own
-  top-level `Status:` header agrees with its registry row, so the
-  two cannot silently diverge again;
-- generates a deterministic current-state block
-  (`<!-- BEGIN eggchaos:planning-state -->` ... `<!-- END -->`) for
-  the four documents that have one;
-- checks (`--check`) that every block matches the current registry
-  snapshot, exiting 1 on drift;
-- writes (`--write`) the block back into the document.
-
-The script is stdlib-only on purpose. CI is expected to call
-`--check` from `scripts/check.sh` and from one existing CI job.
+Usage:
+    python3 scripts/check_planning_state.py [--check|--write|--fixture]
 """
 
 from __future__ import annotations
@@ -37,7 +14,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-# --- Configuration --------------------------------------------------------
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -64,23 +40,15 @@ TARGETS: List[Tuple[Path, str]] = [
     ),
 ]
 
-# Documented status vocabulary. `closed` and `blocked` are the historical
-# anchors. `ready` marks a milestone whose predecessor closed and that
-# has no further successor in flight. `active` is reserved for
-# implementation work in flight. The vocabulary is intentionally
-# narrow so drift is obvious.
 VALID_STATUSES = {"closed", "ready", "blocked", "active"}
 
-# Top-level plan metadata key carrying the milestone status. Only a
-# line that starts at column 0 inside the plan header block counts;
-# see `plan_header_lines` for why the search is bounded.
+# Only a top-level header declaration is status metadata.
 PLAN_STATUS_PREFIX = "Status:"
 
 # Begin / end markers delimiting the generated block in each target.
 BEGIN_MARKER = "<!-- BEGIN eggchaos:planning-state -->"
 END_MARKER = "<!-- END eggchaos:planning-state -->"
 
-# --- Parsing --------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -151,18 +119,10 @@ def parse_registry(text: str) -> List[Row]:
     return rows
 
 
-# --- Plan-header status metadata (M061) -----------------------------------
 
 
 def plan_header_lines(text: str) -> List[str]:
-    """Return a plan file's top-level header block.
-
-    The header block is everything before the first level-2 markdown
-    heading. Plan metadata (`Status:`, `Depends on:`, `Role:`, ...)
-    lives there and body prose does not. Bounding the search this way
-    keeps a body sentence that happens to begin with `Status:` from
-    being mistaken for plan metadata.
-    """
+    """Return the top-level plan header lines."""
     lines: List[str] = []
     for line in text.splitlines():
         if line.startswith("## "):
@@ -172,25 +132,7 @@ def plan_header_lines(text: str) -> List[str]:
 
 
 def parse_plan_status(text: str) -> Tuple[Optional[str], Optional[str], str]:
-    """Return `(status token, problem kind, problem detail)` for a plan.
-
-    The leading token carries the status; anything after it is an
-    explanatory suffix and is ignored, so all of these parse as
-    `closed`:
-
-        Status: closed
-        Status: closed (candidate `ca46801`; evidence in `...`)
-        Status: **closed**
-
-    Missing, duplicated, empty, and out-of-vocabulary declarations are
-    reported as problems rather than silently skipped, so a plan can
-    never opt out of the agreement check by removing or mangling its
-    own metadata.
-
-    Authority rule: `plans/registry.md` is canonical. This function
-    only *reads* plan metadata to prove it follows the registry; the
-    registry status is never inferred from a plan file.
-    """
+    """Return the parsed status token and any parse problem."""
     declarations = [
         line.strip()
         for line in plan_header_lines(text)
@@ -222,7 +164,6 @@ def parse_plan_status(text: str) -> Tuple[Optional[str], Optional[str], str]:
     return token, None, ""
 
 
-# --- Validation -----------------------------------------------------------
 
 
 class RegistryError:
@@ -276,8 +217,6 @@ def validate(rows: List[Row], plans_dir: Optional[Path] = None) -> List[Registry
             )
             continue
 
-        # Registry ↔ plan-header status agreement (M061). The registry
-        # stays canonical; the plan header is checked metadata.
         token, kind, detail = parse_plan_status(
             plan_path.read_text(encoding="utf-8")
         )
@@ -311,7 +250,6 @@ def validate(rows: List[Row], plans_dir: Optional[Path] = None) -> List[Registry
                 )
             )
 
-    # Strict numeric ordering for milestones in the table.
     last_num = -1
     for row in rows:
         try:
@@ -328,10 +266,6 @@ def validate(rows: List[Row], plans_dir: Optional[Path] = None) -> List[Registry
         last_num = num
 
     # Dependency resolution: every M### token mentioned in a Depends-on
-    # cell must reference a registered milestone. Cells may also carry
-    # explicit external/historical prerequisites alongside (e.g.
-    # "M019 + ADR 003", "M002 historical implementation",
-    # "M049-M053"); those non-milestone words are allowed, but every
     # embedded M### token must resolve.
     known_milestones = set(seen_milestones.keys())
     for row in rows:
@@ -348,11 +282,7 @@ def validate(rows: List[Row], plans_dir: Optional[Path] = None) -> List[Registry
                         )
                     )
 
-    # Reverse check: every numbered plan file must have exactly one
-    # registry row. ("Exactly one" is enforced jointly with the
     # duplicate-plan check above.) Only files matching NNN-*.md count;
-    # README.md / roadmap.md / registry.md / adrs / closure / archive /
-    # reference are not milestone plans.
     try:
         numbered = sorted(
             p.name
@@ -375,7 +305,6 @@ def validate(rows: List[Row], plans_dir: Optional[Path] = None) -> List[Registry
     return errors
 
 
-# --- Generation -----------------------------------------------------------
 
 
 def _format_block(rows: List[Row]) -> str:
@@ -435,7 +364,6 @@ def generate_block(rows: List[Row]) -> str:
     return _format_block(rows)
 
 
-# --- Check / write --------------------------------------------------------
 
 
 def _extract_existing_block(text: str) -> Optional[Tuple[int, int, str]]:
@@ -507,11 +435,7 @@ def write_target(path: Path, expected: str) -> bool:
     return True
 
 
-# --- Fixture coverage -----------------------------------------------------
 
-# A small synthetic registry used by the fixture test. Kept inline so
-# the test does not need a fixture file on disk. The fixture checks
-# the validator's behavior in isolation.
 
 
 def _fixture_table() -> str:
@@ -554,7 +478,6 @@ def _run_fixture() -> bool:
                 file=sys.stderr,
             )
             return False
-        # Tamper: invalid status.
         tampered = _fixture_table().replace("| ready ", "| unknown ")
         bad = validate(parse_registry(tampered), plans_dir=plans)
         if not any(e.kind == "invalid-status" for e in bad):
@@ -563,7 +486,6 @@ def _run_fixture() -> bool:
                 file=sys.stderr,
             )
             return False
-        # Tamper: duplicate plan.
         dup = _fixture_table().replace("001-bar.md", "000-foo.md")
         bad = validate(parse_registry(dup), plans_dir=plans)
         if not any(e.kind == "duplicate-plan" for e in bad):
@@ -572,7 +494,6 @@ def _run_fixture() -> bool:
                 file=sys.stderr,
             )
             return False
-        # Tamper: out-of-order.
         ooo = re.sub(
             r"\| M000 \| `000-foo.md` \| closed \| — \| seed \|",
             "| M000 | `000-foo.md` | closed | — | seed |\n"
@@ -587,7 +508,6 @@ def _run_fixture() -> bool:
                 file=sys.stderr,
             )
             return False
-        # Tamper: unknown milestone dependency.
         dep = _fixture_table().replace("| M001 | next |", "| M099 | next |")
         bad = validate(parse_registry(dep), plans_dir=plans)
         if not any(e.kind == "missing-dependency" for e in bad):
@@ -596,7 +516,6 @@ def _run_fixture() -> bool:
                 file=sys.stderr,
             )
             return False
-        # Tamper: numbered plan file with no registry row.
         write_plan(plans, "003-qux.md", "Status: closed")
         bad = validate(parse_registry(_fixture_table()), plans_dir=plans)
         if not any(
@@ -609,10 +528,7 @@ def _run_fixture() -> bool:
             return False
         (plans / "003-qux.md").unlink()
 
-        # --- Registry <-> plan-header status agreement (M061) ---
-        #
-        # The registry is canonical; the plan header is checked
-        # metadata. Each case below drives one plan file's own
+                #
         # `Status:` line and asserts the named failure kind.
 
         def status_errors(name: str, header: str) -> List[RegistryError]:
@@ -621,7 +537,6 @@ def _run_fixture() -> bool:
 
         # (a) Matching statuses are accepted, including the
         #     explanatory-suffix syntax already used by real plans
-        #     (M024/M025/M058 carry a parenthesised suffix).
         suffix_errors = status_errors(
             "001-bar.md",
             "Status: closed (candidate `deadbee`; evidence in "
@@ -643,7 +558,6 @@ def _run_fixture() -> bool:
             )
             return False
 
-        # (b) Registry `closed` + plan `ready` fails.
         bad = status_errors("001-bar.md", "Status: ready")
         if not any(e.kind == "plan-status-mismatch" and "M001" in e.detail for e in bad):
             print(
@@ -653,7 +567,6 @@ def _run_fixture() -> bool:
             )
             return False
 
-        # (c) Registry `ready` + plan `closed` fails.
         bad = status_errors("002-baz.md", "Status: closed")
         if not any(e.kind == "plan-status-mismatch" and "M002" in e.detail for e in bad):
             print(
@@ -722,8 +635,7 @@ def _run_fixture() -> bool:
             print("FAIL: generated block is not deterministic", file=sys.stderr)
             return False
         # Stale-block detection on temp copies only (never the real repo).
-        # Negative cases print FAIL lines by design; silence them here so
-        # --fixture output stays a single OK on success.
+        # Silence expected negative-test diagnostics to keep fixture output concise.
         import contextlib
         import io
 
@@ -749,7 +661,6 @@ def _run_fixture() -> bool:
         return True
 
 
-# --- Entry point ----------------------------------------------------------
 
 
 def main(argv: List[str]) -> int:

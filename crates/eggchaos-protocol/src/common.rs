@@ -1,8 +1,4 @@
-//! Shared native service/version/error wire DTOs and contract constants.
-//!
-//! These shapes are returned by every native route family, so they live in
-//! one place instead of being re-declared per resource. `eggchaos-server`
-//! renders its bounded runtime errors through [`ErrorEnvelopeV1`].
+//! Shared native service, version, and error DTOs.
 
 use serde::{Deserialize, Serialize};
 

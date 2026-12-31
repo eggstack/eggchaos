@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
-"""M059 structural guard: immutable actions and least-privilege policy.
+"""Check workflow action pins and least-privilege settings.
 
-Every external `uses:` in owned workflows must reference a full
-40-character commit SHA (never a branch, moving major tag, or short
-SHA), every workflow file must declare an explicit top-level
-`permissions:` block, and every checkout step must disable credential
-persistence (no authenticated Git operation follows checkout).
-
-Stdlib only. Usage:
-  python3 scripts/check_action_pins.py --check    # real tree
-  python3 scripts/check_action_pins.py --fixture  # inline self-test
+Usage:
+    python3 scripts/check_action_pins.py [--check|--fixture]
 """
 
 import re

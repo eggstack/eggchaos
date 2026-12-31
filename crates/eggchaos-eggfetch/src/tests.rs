@@ -1,4 +1,4 @@
-//! M029 composition, identity, evidence, and pooling tests.
+//! Composition, identity, evidence, and pooling tests.
 
 use std::{
     num::NonZeroU64,
@@ -21,12 +21,6 @@ use tokio::{
 use super::*;
 
 /// Install the ring-backed provider as the process default for TLS tests.
-///
-/// rustls 0.23.48 deprecates this provider because it has no post-quantum
-/// support. The workspace still selects `ring` as its TLS backend
-/// (`rustls = { version = "0.23", features = ["ring"] }`), so these tests keep
-/// exercising that stack; moving to a post-quantum-capable provider is a
-/// separate decision, not part of a dependency refresh.
 #[allow(deprecated)]
 fn install_tls_provider() {
     let provider = rustls::crypto::ring::default_provider();
@@ -34,11 +28,7 @@ fn install_tls_provider() {
 }
 
 #[cfg(feature = "http2")]
-/// Start a server config builder with the workspace's ring provider.
-///
-/// rustls 0.23.49 deprecates `ServerConfig::builder()` in favour of
-/// `builder_with_provider()`; the workspace still selects `ring` (see
-/// `install_tls_provider`), so pass that provider explicitly.
+/// Start a server config builder with the ring provider.
 #[allow(deprecated)]
 fn server_config_builder() -> rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVersions> {
     rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
@@ -114,9 +104,7 @@ impl Dialer for RecordDialer {
     }
 }
 
-/// Route-authoritative inner dialer: connects to a fixed test address no
-/// matter which logical target was requested. This mimics a routed
-/// (multi-hop) dialer and proves eggchaos neither resolves nor redials.
+/// Inner dialer that routes every logical target to one fixed test address.
 #[derive(Debug, Clone)]
 struct RouteDialer {
     fixed: std::net::SocketAddr,
@@ -734,11 +722,7 @@ async fn eggfetch_owns_tls_and_http2_over_the_physical_chaos_stream() {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
     use tokio_rustls::TlsAcceptor;
 
-    // Every await below is bounded. An unbounded version of this test
-    // once parked all three CI platforms for 4+ hours: cargo runs test
-    // binaries serially, so one stuck test blocks the whole `cargo
-    // test` step. Timeouts convert a future stall into a loud failure
-    // naming the phase instead of silent runner burn.
+    // Bound every await so a stall fails with the phase name.
     const CLIENT_PHASE: Duration = Duration::from_secs(120);
     const SERVER_JOIN: Duration = Duration::from_secs(60);
 

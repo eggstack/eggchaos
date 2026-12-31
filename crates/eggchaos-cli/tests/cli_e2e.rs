@@ -63,8 +63,6 @@ async fn find_connection(admin: SocketAddr, proxy: &str) -> u64 {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-// M059: end-to-end CLI fixture must stay in one test to share the admin,
-// origin, and child-process invocations; splitting would fork the coverage.
 #[allow(clippy::too_many_lines)]
 async fn cli_json_create_fault_kill_reset_end_to_end() {
     // Multi-thread: the synchronous child-process waits must not freeze
@@ -106,7 +104,6 @@ async fn cli_json_create_fault_kill_reset_end_to_end() {
     .unwrap();
     let admin_addr = admin.local_addr();
 
-    // Create a proxy through the CLI: one JSON document, then relay works.
     let (ok, out) = cli(
         admin_addr,
         &[
@@ -127,7 +124,6 @@ async fn cli_json_create_fault_kill_reset_end_to_end() {
         .parse()
         .unwrap();
 
-    // Add a fault through the CLI.
     let (ok, out) = cli(
         admin_addr,
         &[
@@ -147,7 +143,6 @@ async fn cli_json_create_fault_kill_reset_end_to_end() {
     let added: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(added["direction"], "downstream");
 
-    // Hold a live connection, then kill it through the CLI.
     let held = TcpStream::connect(bound).await.unwrap();
     let id = find_connection(admin_addr, "p1").await;
     let (ok, out) = cli(admin_addr, &["connection", "kill", &id.to_string()]);
@@ -196,14 +191,11 @@ async fn cli_json_create_fault_kill_reset_end_to_end() {
         assert!(ok, "{out}");
         let record: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(record["run_id"], run_id.parse::<u64>().unwrap());
-        // V1 wire shape is unchanged by the v2 tranche: no schedule
-        // identity fields leak into v1 run records.
         assert!(record.get("schedule_fingerprint").is_none());
         assert!(record.get("execution_key").is_none());
         assert!(record.get("cleanup").is_none());
     }
 
-    // Reset through the CLI empties fault plans.
     let (ok, _) = cli(admin_addr, &["reset"]);
     assert!(ok);
     let (ok, out) = cli(admin_addr, &["fault", "list", "p1"]);
@@ -211,7 +203,6 @@ async fn cli_json_create_fault_kill_reset_end_to_end() {
     let faults: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(faults["downstream"].as_array().unwrap().len(), 0);
 
-    // Unknown names fail with a nonzero exit.
     let (ok, _) = cli(admin_addr, &["proxy", "get", "missing"]);
     assert!(!ok);
 
@@ -349,8 +340,6 @@ async fn datagram_cli_is_json_first_and_uses_native_routes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-// M059: end-to-end CLI fixture must stay in one test to share the admin,
-// origin, and child-process invocations; splitting would fork the coverage.
 #[allow(clippy::too_many_lines)]
 async fn cli_scenario_v2_validate_compile_apply_json_and_toml() {
     let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -416,7 +405,6 @@ async fn cli_scenario_v2_validate_compile_apply_json_and_toml() {
     let json_str = json_path.to_str().unwrap();
     let toml_str = toml_path.to_str().unwrap();
 
-    // Validate creates no run and reports the fingerprint.
     let (ok, out) = cli(admin_addr, &["scenario", "validate", json_str]);
     assert!(ok, "{out}");
     let validated: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -428,13 +416,11 @@ async fn cli_scenario_v2_validate_compile_apply_json_and_toml() {
         .to_owned();
     assert_eq!(fingerprint.len(), 64);
 
-    // TOML validates to the same fingerprint.
     let (ok, out) = cli(admin_addr, &["scenario", "validate", toml_str]);
     assert!(ok, "{out}");
     let validated_toml: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(validated_toml["schedule_fingerprint"], fingerprint);
 
-    // Compile returns the normalized tape without creating a run.
     let (ok, out) = cli(admin_addr, &["scenario", "compile", json_str]);
     assert!(ok, "{out}");
     let compiled: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -443,8 +429,6 @@ async fn cli_scenario_v2_validate_compile_apply_json_and_toml() {
     assert_eq!(compiled["events"][0]["offset_ns"], 0);
     assert_eq!(compiled["events"][0]["phase"], "top/0");
 
-    // Apply runs the schedule; the run carries stable identity plus
-    // scheduled/applied timing and cleanup evidence.
     let (ok, out) = cli(admin_addr, &["scenario", "apply", json_str]);
     assert!(ok, "{out}");
     let applied: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -467,13 +451,11 @@ async fn cli_scenario_v2_validate_compile_apply_json_and_toml() {
     assert_eq!(record["cleanup"]["policy"], "restore-initial");
     assert_eq!(record["cleanup"]["resources"][0]["outcome"], "restored");
 
-    // TOML applies to the same fingerprint.
     let (ok, out) = cli(admin_addr, &["scenario", "apply", toml_str]);
     assert!(ok, "{out}");
     let applied_toml: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(applied_toml["schedule_fingerprint"], fingerprint);
 
-    // A v2 cancel of a finished run returns the final record unchanged.
     let (ok, out) = cli(admin_addr, &["scenario", "cancel", &run_id]);
     assert!(ok, "{out}");
     let cancelled: serde_json::Value = serde_json::from_str(&out).unwrap();

@@ -1,6 +1,4 @@
-# cargo-audit policy (see CI `cargo audit --deny warnings`).
-# serde_yaml is a protocol-crate dev-dependency for OpenAPI drift tests only;
-# it pulls unmaintained unsafe-libyaml with no serde-maintained replacement yet.
+# serde_yaml is test-only and pulls unsafe-libyaml, which has no maintained replacement.
 
 [advisories]
 ignore = [

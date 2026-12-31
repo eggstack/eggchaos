@@ -59,14 +59,8 @@ fn splitmix(mut value: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Derive a policy seed namespace from explicit scenario identity.
-///
-/// The namespace feeds fault-local RNG compilation for every connection
-/// that observes the published policy, so a scenario seed participates in
-/// the deterministic decisions it claims to reproduce. Derivation is a
-/// pure function of `(scenario_seed, run_id, event_index)`: it never
-/// depends on task scheduling, wall time, or connection order. Manual
-/// control updates retain the policy's current namespace instead.
+/// Derive a policy seed namespace from `(scenario_seed, run_id, event_index)`.
+/// The result is independent of scheduling and wall-clock time.
 pub fn derive_policy_seed(scenario_seed: u64, run_id: u64, event_index: u64) -> u64 {
     let mut h = Wrapping(scenario_seed) + Wrapping(0x9e37_79b9_7f4a_7c15);
     h += Wrapping(run_id.rotate_left(13) + 0x100);
@@ -78,28 +72,10 @@ pub fn derive_policy_seed(scenario_seed: u64, run_id: u64, event_index: u64) -> 
     splitmix(h.0 ^ 0x51ed_ee15_5eed_5eed)
 }
 
-/// Derive a portable schedule policy namespace for scenario v2.
+/// Derive a schedule policy namespace from portable scenario identity.
 ///
-/// The v2 namespace feeds fault-local RNG compilation deterministically
-/// without ever using the daemon `run_id`. Inputs are limited to fields
-/// a portable schedule document owns:
-///
-/// - the explicit scenario `seed`,
-/// - the explicit `execution_key`,
-/// - a 64-bit schedule fingerprint identity (`schedule_fingerprint`),
-/// - the zero-based `compiled_event_index`,
-/// - the v2 derivation domain/version constant.
-///
-/// Daemon `run_id`, task scheduling, wall-clock time, and hash-map
-/// iteration order do NOT participate. This means the same portable
-/// schedule document publishes identical seed namespaces for the same
-/// compiled-event index regardless of when the run is started.
-///
-/// The byte-folding contract is frozen via the golden-vector test
-/// `schedule_policy_seed_derivation_is_stable_and_sensitive`. Renaming
-/// or rewiring this function is a breaking change and requires a new
-/// derivation version plus a registered ADRs/plan migration; the
-/// v1 `derive_policy_seed` vectors must keep passing unchanged.
+/// The result depends on the scenario seed, execution key, schedule
+/// fingerprint, and compiled-event index; it excludes daemon run ID and time.
 pub fn derive_schedule_policy_seed(
     scenario_seed: u64,
     execution_key: u64,
@@ -126,15 +102,8 @@ pub fn derive_schedule_policy_seed(
     h *= Wrapping(0x94d0_49bb_1331_11eb);
     splitmix(h.0 ^ 0x547c_0dec_0dec_0dec)
 }
-/// Derive a domain-separated chunk-decision seed for stream loss.
-///
-/// Stream-loss chunk draws must never share a stream with the connection
-/// activation draw or with per-segment draws (slice sizes, latency jitter):
-/// those draw counts depend on caller write fragmentation, while chunk
-/// decisions must be fragmentation-independent. Mixing a fixed domain
-/// constant into the fault-local [`derive_seed`] output gives each
-/// stream-loss fault an independent deterministic chunk stream without
-/// changing any existing seed vector.
+/// Derive an independent deterministic chunk-decision seed for stream loss.
+/// Chunk decisions stay independent of caller write fragmentation.
 pub fn derive_stream_loss_seed(
     run_seed: u64,
     proxy: &str,
@@ -147,10 +116,6 @@ pub fn derive_stream_loss_seed(
 }
 
 /// Deterministic SplitMix64-v1 generator for connection-local fault decisions.
-///
-/// The seed-derivation math and wrapping arithmetic are the frozen
-/// determinism contract: golden vectors in tests pin every output, so the
-/// wrapping/truncating casts below must never change meaning.
 #[derive(Debug, Clone)]
 pub struct DeterministicRng {
     state: u64,
@@ -166,11 +131,8 @@ impl DeterministicRng {
         self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
         splitmix(self.state)
     }
-    /// Return a value in `[0, upper)` (or zero for an empty range).
-    ///
-    /// Uses `% upper` (modulo bias, negligible for power-of-two-adjacent
-    /// ranges and documented as `unbiased-ish`); always advances the RNG
-    /// even for `upper == 0` so call-site RNG consumption stays stable.
+    /// Return a value in `[0, upper)`, or zero when `upper` is zero.
+    /// Uses modulo reduction and always advances the RNG.
     pub fn below(&mut self, upper: u64) -> u64 {
         if upper == 0 {
             self.next_u64();
@@ -180,7 +142,7 @@ impl DeterministicRng {
         }
     }
     /// Return an unbiased-ish deterministic probability decision using integer thresholds.
-    // M059: probability is range-checked to [0, 1) above, so the f64 threshold scaling and truncation are the frozen decision contract.
+    // Probability is in [0, 1); this conversion defines its integer threshold.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -236,8 +198,6 @@ mod tests {
 
     #[test]
     fn policy_seed_derivation_is_stable_and_sensitive() {
-        // Golden vectors pin the derivation; sensitivity pins that each
-        // identity component participates.
         assert_eq!(derive_policy_seed(7, 1, 0), 4_026_889_766_568_732_747);
         assert_eq!(derive_policy_seed(7, 1, 1), 11_250_473_848_183_634_583);
         assert_eq!(derive_policy_seed(8, 1, 0), 3_937_417_822_122_820_953);
@@ -245,7 +205,6 @@ mod tests {
 
     #[test]
     fn schedule_policy_seed_derivation_is_stable_and_sensitive() {
-        // Stable fingerprint identity used for the golden vectors.
         let fingerprint_a: [u8; 32] = [
             0x9c, 0x4f, 0x83, 0x42, 0xfe, 0x16, 0xa1, 0x07, 0xd2, 0x10, 0x70, 0x7f, 0x82, 0x2b,
             0x42, 0x71, 0x01, 0xee, 0x55, 0x9c, 0x18, 0xab, 0x2d, 0xe3, 0x7c, 0x6f, 0x4d, 0x14,
@@ -257,8 +216,6 @@ mod tests {
             next[31] ^= 0x80;
             next
         };
-        // Golden vectors pin the v2 derivation byte-fold; if the helper
-        // ever changes, the new fingerprints must be documented in M028.
         assert_eq!(
             derive_schedule_policy_seed(7, 1, fingerprint_a, 0),
             11_956_359_045_004_790_358
@@ -271,7 +228,6 @@ mod tests {
             derive_schedule_policy_seed(8, 1, fingerprint_a, 0),
             3_838_218_024_120_561_196
         );
-        // Each input axis must participate.
         assert_ne!(
             derive_schedule_policy_seed(7, 2, fingerprint_a, 0),
             derive_schedule_policy_seed(7, 1, fingerprint_a, 0),
@@ -287,7 +243,6 @@ mod tests {
             derive_schedule_policy_seed(7, 1, fingerprint_a, 0),
             "compiled_event_index must be a derivation input"
         );
-        // Existing v1 vectors remain byte-identical under the v1 helper.
         assert_eq!(derive_policy_seed(7, 1, 0), 4_026_889_766_568_732_747);
         assert_eq!(derive_policy_seed(7, 1, 1), 11_250_473_848_183_634_583);
     }

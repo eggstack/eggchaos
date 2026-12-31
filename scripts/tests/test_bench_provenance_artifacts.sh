@@ -1,20 +1,4 @@
 #!/usr/bin/env sh
-# M047 WP7 regression: artifact-level provenance schema checks.
-#
-# Runs shortened benchmark workloads through the canonical wrappers and
-# asserts: stream case JSON + probe JSON carry the shared provenance object
-# with identical content; datagram JSON carries it with
-# candidate_sha == provenance.head_sha; authoritative is true exactly for a
-# clean source-relevant tree; no absolute local paths leak into retained
-# JSON; legacy sample/case fields remain; the datagram budget parser accepts
-# the annotated report; and a direct `cargo run` bypass emits explicitly
-# non-authoritative unavailable provenance.
-#
-# Workloads are shortened via the existing size knobs without changing case
-# semantics. The datagram budget gate remains active. M068: the datagram leg
-# runs only the six budget cases, at 1000 datagrams x 5 rounds, so the p95
-# estimate rests on enough samples; scripts/datagram_budget.py decides the
-# budget from paired per-round ratios and rejects an incomplete sample set.
 set -eu
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -28,7 +12,6 @@ COLLECTOR_WORKTREE=$(python3 "$REPO_ROOT/scripts/bench_provenance.py" --json \
   | python3 -c "import json,sys; print(json.load(sys.stdin)['provenance']['worktree'])")
 if [ "$COLLECTOR_WORKTREE" = "clean" ]; then EXPECT_AUTH="true"; else EXPECT_AUTH="false"; fi
 
-# --- stream: full short run through the wrapper, both documents retained ----
 STREAM_OUT="$WORK/stream.json"
 PROBE_OUT="$WORK/probes.json"
 EGGCHAOS_BENCH_BYTES=131072 EGGCHAOS_BENCH_ROUNDS=1 \
@@ -68,14 +51,12 @@ for p in probe["probes"]:
 PY
 echo "stream/probe provenance ok (authoritative=$EXPECT_AUTH)"
 
-# --- no absolute paths or secrets in retained JSON -----------------------------
 if grep -q "$REPO_ROOT" "$STREAM_OUT"; then fail "stream JSON leaks repo path"; fi
 if grep -q "$REPO_ROOT" "$PROBE_OUT"; then fail "probe JSON leaks repo path"; fi
 if grep -q "$HOME" "$STREAM_OUT"; then fail "stream JSON leaks HOME"; fi
 if grep -qi "token\|secret" "$STREAM_OUT"; then fail "stream JSON mentions secrets"; fi
 echo "no-leak checks ok"
 
-# --- direct cargo bypass emits unavailable non-authoritative provenance ---------
 BYPASS_OUT="$WORK/bypass.json"
 EGGCHAOS_BENCH_BYTES=65536 EGGCHAOS_BENCH_ROUNDS=1 EGGCHAOS_BENCH_CASE=eggchaos_live_empty_plan \
   cargo run --manifest-path "$REPO_ROOT/benchmarks/Cargo.toml" --release --quiet --bin eggchaos-benchmarks \
@@ -91,12 +72,7 @@ assert prov.get("collector") == "unavailable", "bypass must be marked unavailabl
 PY
 echo "bypass unavailable-provenance ok"
 
-# --- datagram: short full run through the wrapper -------------------------------
 DATAGRAM_OUT="$WORK/datagram.json"
-# M068: run only the six budget cases, with enough datagrams and rounds that
-# the p95 estimate is not decided by a handful of quantized samples. Still a
-# shortened workload: the release catalogue is not run, and the budget
-# analyzer separately enforces a complete sample set.
 if ! EGGCHAOS_DATAGRAM_BENCH_DATAGRAMS=1000 EGGCHAOS_DATAGRAM_BENCH_ROUNDS=5 \
   EGGCHAOS_DATAGRAM_BENCH_CASES="direct_udp_echo,fixed_target_empty_plan,bare_fixed_target_relay,direct_windowed,bare_windowed,empty_plan_windowed" \
   EGGCHAOS_DATAGRAM_BENCH_OUTPUT="$DATAGRAM_OUT" \
@@ -127,7 +103,6 @@ PY
 echo "datagram provenance ok (authoritative=$EXPECT_AUTH)"
 if grep -q "$REPO_ROOT" "$DATAGRAM_OUT"; then fail "datagram JSON leaks repo path"; fi
 
-# --- authoritative guard behavior matches tree state ------------------------------
 if [ "$EXPECT_AUTH" = "true" ]; then
   EGGCHAOS_BENCH_REQUIRE_CLEAN=1 EGGCHAOS_BENCH_BYTES=65536 EGGCHAOS_BENCH_ROUNDS=1 \
     EGGCHAOS_BENCH_CASE=eggchaos_live_empty_plan \

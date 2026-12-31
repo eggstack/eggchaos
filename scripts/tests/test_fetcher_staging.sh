@@ -1,6 +1,4 @@
 #!/usr/bin/env sh
-# M065 behavior checks for private fetch staging, stdout contracts,
-# checksum-before-install, HTTPS-only redirects, and cleanup.
 set -eu
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -119,7 +117,6 @@ esac
 MOCK_GO
 chmod +x "$mock_bin"/*
 
-# v2.12 path mode succeeds only after the host checksum and version checks.
 v212_dest="$test_root/install-v212/oracle"
 if ! TMPDIR="$staging" PATH="$mock_bin:$PATH" FETCH_HASH_MODE=valid \
   "$v212_fetcher" "$v212_dest" > "$test_root/v212.out" 2> "$test_root/v212.err"; then
@@ -130,8 +127,6 @@ fi
 [ -x "$v212_dest" ] || fail "v2.12 fetch did not install an executable"
 [ ! -s "$test_root/v212.err" ] || fail "v2.12 success wrote diagnostics"
 
-# Post-v2.12 default, --path-only, and --json stdout modes use the mocked
-# pinned archive and the exact Go toolchain identity without network access.
 post_default="$staging/eggchaos-toxiproxy-post-v2-12-40f7fd31/toxiproxy-server"
 if ! TMPDIR="$staging" PATH="$mock_bin:$PATH" FETCH_HASH_MODE=valid \
   "$post_fetcher" > "$test_root/post-default.out" 2> "$test_root/post-default.err"; then
@@ -174,8 +169,6 @@ assert obj["oracle_version"].startswith("toxiproxy-server version"), obj
 [ -x "$post_json" ] || fail "--json did not install an executable"
 echo "fetcher stdout contracts ok (v2.12 path; post default/path-only/JSON)"
 
-# On checksum failure, neither fetcher may emit a path or create a partial
-# destination (including its parent). The test writes only inside test_root.
 for profile in v212 post; do
   dest="$test_root/mismatch-$profile/oracle"
   if [ "$profile" = v212 ]; then script="$v212_fetcher"; else script="$post_fetcher"; fi
@@ -194,8 +187,6 @@ for profile in v212 post; do
 done
 echo "checksum mismatch is fail-closed with no partial install"
 
-# A TERM during a download exits with the documented signal status and removes
-# private staging without creating the caller's destination parent.
 signal_dest="$test_root/signal/oracle"
 export FETCH_CURL_BLOCK_MARKER="$test_root/curl-blocked"
 TMPDIR="$staging" PATH="$mock_bin:$PATH" FETCH_HASH_MODE=valid FETCH_CURL_BLOCK=1 \
@@ -218,8 +209,6 @@ set -e
 [ ! -e "${signal_dest%/*}" ] || fail "TERM created the destination parent before verification"
 echo "TERM during download exits 143 and cleans private staging"
 
-# Confirm every download used a unique 0700 staging directory restricted to
-# HTTPS, and that success and failure paths removed all of those directories.
 while IFS= read -r artifact; do
   case "$artifact" in
     "$staging"/eggchaos-toxiproxy-v2.12.0.*/*|"$staging"/eggchaos-toxiproxy-post-v2-12.*/*) ;;

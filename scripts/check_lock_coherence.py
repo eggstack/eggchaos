@@ -1,28 +1,8 @@
 #!/usr/bin/env python3
-"""M059 structural guard: first-party lockfile coherence.
+"""Check Cargo lockfile version coherence across workspaces.
 
-Two independent invariants over the four committed Cargo lockfiles
-(root, python-native, benchmarks, fuzz):
-
-1. First-party convergence. The Eggstack runtime crates M059
-   intentionally synchronizes must resolve to one version everywhere.
-2. Workspace-inherited convergence. A crate declared in the root
-   `[workspace.dependencies]` table is inherited by every workspace
-   member through `foo.workspace = true`. The sibling workspaces reach
-   those members by path, so a root bump silently re-resolves each
-   sibling lockfile. If a sibling resolves a different version than the
-   root lock, the bump was applied to only one manifest.
-
-Invariant 2 is scoped per sibling: a sibling that declares a crate
-directly owns that crate's resolution and is exempt. Without that
-carve-out the check would false-positive on legitimate independent
-resolution (fuzz pins its own `toml`; benchmarks pins its own `tokio`),
-and requiring whole-lockfile identity would be wrong across workspaces
-with different roles.
-
-Stdlib only. Usage:
-  python3 scripts/check_lock_coherence.py --check    # real tree
-  python3 scripts/check_lock_coherence.py --fixture  # inline self-test
+Usage:
+    python3 scripts/check_lock_coherence.py [--check|--fixture]
 """
 
 import re
@@ -32,7 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# First-party Eggstack runtime crates synchronized by M059.
+# First-party runtime crates whose lockfile versions must converge.
 CHECKED_CRATES = (
     "eggress-relay",
     "eggfetch-core",
@@ -254,16 +234,13 @@ def run_fixture() -> None:
                         sibling_manifests=sibling_manifests, lock_versions=locks)
             return check_tree(root)
 
-    # 1. Coherent layout passes.
     assert build() == [], "coherent layout must pass"
 
-    # 2. First-party drift is still caught.
     errors = build(lambda l: l.__setitem__(
         "benchmarks/Cargo.lock",
         [(n, "1.0.7" if n == "eggress-relay" else v) for n, v in l["benchmarks/Cargo.lock"]]))
     assert len(errors) == 1 and "first-party drift" in errors[0], errors
 
-    # 3. A root bump that never reached a sibling lockfile is caught.
     #    This is the Dependabot single-manifest failure mode.
     def stale_sha2(locks):
         locks["benchmarks/Cargo.lock"] = [
@@ -275,13 +252,11 @@ def run_fixture() -> None:
     assert "workspace-inherited drift for sha2" in errors[0], errors
     assert "benchmarks/Cargo.lock" in errors[0], errors
 
-    # 4. Every sibling can be caught, not just benchmarks.
     for stale in ("fuzz/Cargo.lock", "bindings/python-native/Cargo.lock"):
         errors = build(lambda l, s=stale: l.__setitem__(
             s, [(n, "0.10.9" if n == "sha2" else v) for n, v in l[s]]))
         assert len(errors) == 1 and stale in errors[0], (stale, errors)
 
-    # 5. No false positive: a sibling may pin an inherited-named crate at
     #    its own version, and must not be reported.
     def own_toml_version(locks):
         locks["fuzz/Cargo.lock"] = [
@@ -290,7 +265,6 @@ def run_fixture() -> None:
 
     assert build(own_toml_version) == [], "directly declared crate must be exempt"
 
-    # 6. No false positive for crates absent from one lockfile.
     def drop_from_benchmarks(locks):
         locks["benchmarks/Cargo.lock"] = [
             (n, v) for n, v in locks["benchmarks/Cargo.lock"] if n != "toml"
@@ -298,7 +272,6 @@ def run_fixture() -> None:
 
     assert build(drop_from_benchmarks) == [], "absent crate is not a version drift"
 
-    # 7. A missing sibling manifest must not crash the guard.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _write_tree(root, root_manifest=root_manifest,
@@ -307,7 +280,6 @@ def run_fixture() -> None:
         (root / "fuzz/Cargo.toml").unlink()
         assert check_tree(root) == [], "absent sibling manifest is not a drift"
 
-    # 8. A missing root manifest is reported, not silently skipped.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _write_tree(root, root_manifest=root_manifest,

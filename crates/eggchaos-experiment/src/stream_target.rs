@@ -1,16 +1,5 @@
-//! In-process stream policy target over M029 `LivePolicy` pairs.
-//!
-//! One logical experiment resource name maps to an upstream/downstream
-//! [`LivePolicy`] pair — typically
-//! `dialer.upstream_policy()`/`dialer.downstream_policy()` from an
-//! M029 chaos adapter, so stream Scenario V2 publications reach the
-//! same authorities already-open pooled physical connections observe.
-//! Stream Scenario V2 set/remove actions work through expected
-//! generation; stable schedule namespaces reach the physical
-//! connection engines on live transition. Datagram actions return
-//! typed unsupported failures; they are never translated into stream
-//! behavior. The target creates no dial path and owns no
-//! HTTP/TLS/pooling.
+//! In-process stream policy target for Scenario v2 schedules.
+//! Resource names map to directional [`LivePolicy`] pairs; datagram actions fail explicitly.
 
 use std::collections::HashMap;
 use std::sync::{
@@ -34,8 +23,7 @@ struct StreamResource {
     downstream: LivePolicy,
 }
 
-/// Consumer-neutral expected-generation target over in-process stream
-/// policies. Stream-only: datagram actions fail explicitly.
+/// Expected-generation target over in-process stream policies.
 #[derive(Debug, Default)]
 pub struct StreamPolicyTarget {
     resources: std::sync::Arc<RwLock<HashMap<String, StreamResource>>>,
@@ -184,8 +172,7 @@ impl PolicyTarget for StreamPolicyTarget {
     }
 }
 
-/// Build a one-resource stream target directly from an M029-style
-/// policy pair without importing the `EggFetch` adapter crate.
+/// Build a one-resource target from an upstream/downstream policy pair.
 pub fn stream_target_from_policies(
     name: impl Into<String>,
     upstream: LivePolicy,

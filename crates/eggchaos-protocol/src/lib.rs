@@ -1,27 +1,5 @@
-//! Stable native `/v1` wire contract for eggchaos.
-//!
-//! This crate owns the JSON wire DTOs, defaults, units, bounds,
-//! discriminators, and unknown-field rejection for the versioned native
-//! control plane. It is intentionally narrow: no sockets, no Tokio
-//! runtime/tasks, no `EggServe` dependency, no live policy/state, no CLI
-//! presentation, no Toxiproxy DTOs, and no EggReplay/EggProbe dependency.
-//!
-//! ```text
-//! eggchaos-core
-//!       ^
-//!       |
-//! eggchaos-experiment
-//!       ^
-//!       |
-//! eggchaos-protocol (this crate: wire DTOs + operation inventory)
-//!       ^
-//!       |
-//! eggchaos-server (runtime/control authority, compatibility re-exports)
-//! ```
-//!
-//! Conversions in this crate land only on `eggchaos-core` or
-//! `eggchaos-experiment` semantic types. Runtime assembly (`ProxySpec`,
-//! live policies, listener ownership) stays in `eggchaos-server`.
+//! Stable native `/v1` wire DTOs and operation inventory.
+//! Runtime state and listener ownership remain in `eggchaos-server`.
 #![deny(unsafe_code)]
 
 pub mod common;

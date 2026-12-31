@@ -1,21 +1,4 @@
-//! Prepare/arm/start experiment lifecycle over [`crate::PolicyTarget`].
-//!
-//! ```text
-//! source
-//!   -> compiled (validate, expand, fingerprint)
-//!   -> prepared (capability check, touched-resource resolution, initial
-//!      snapshots; no publication, no clock)
-//!   -> armed (epoch gate shared with the caller)
-//!   -> running (one captured epoch; deadlines = epoch + offset)
-//!   -> completed | failed | cancelled
-//!   -> cleanup complete
-//! ```
-//!
-//! Cancellation before start publishes nothing. Cancellation while
-//! sleeping wakes promptly. Cancellation after publications runs the
-//! selected cleanup. The driver future is owned by the caller's run
-//! handle; dropping the gate or the prepared experiment before start
-//! publishes nothing and spawns nothing.
+//! Prepare and run deterministic experiments over [`crate::PolicyTarget`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -50,12 +33,7 @@ pub enum ExperimentError {
     IdentityTooLong,
 }
 
-/// Bounded experiment evidence sufficient to correlate a run.
-///
-/// Portable reports use relative offsets and stable identity fields.
-/// The captured epoch is process-local (a Tokio monotonic `Instant`)
-/// and exposed in debug form only; it must never be serialized as a
-/// portable timestamp. No payload capture.
+/// Bounded evidence sufficient to correlate an experiment run.
 #[derive(Debug, Clone)]
 pub struct ExperimentEvidence {
     /// Frozen compiler semantics version.
@@ -93,8 +71,7 @@ pub struct ExperimentOutcome {
     pub evidence: ExperimentEvidence,
 }
 
-/// A compiled, prepared experiment: validated, capability-checked, and
-/// snapshotted, with no publication and no clock started.
+/// A validated, capability-checked, snapshotted schedule ready to run.
 pub struct PreparedExperiment<T> {
     target: T,
     compiled: CompiledScenarioV2,
@@ -136,16 +113,13 @@ impl<T> PreparedExperiment<T> {
 }
 
 impl<T: PolicyTarget> PreparedExperiment<T> {
-    /// Compile, validate target capabilities, resolve touched
-    /// resources, and capture initial snapshots. No policy event is
-    /// published and no schedule deadline begins.
+    /// Compile, validate, and snapshot the schedule without publishing.
     pub async fn prepare(source: &ScenarioScheduleV2, target: T) -> Result<Self, ExperimentError> {
         let compiled = compile_schedule(source)?;
         Self::prepare_compiled(compiled, target).await
     }
 
-    /// Prepare from an already-compiled schedule (same checks minus
-    /// compilation).
+    /// Prepare an already-compiled schedule without publishing.
     pub async fn prepare_compiled(
         compiled: CompiledScenarioV2,
         target: T,
@@ -179,13 +153,7 @@ impl<T: PolicyTarget> PreparedExperiment<T> {
         Ok(self)
     }
 
-    /// Run the prepared schedule from the shared epoch.
-    ///
-    /// The driver first awaits the epoch from `waiter`, so no event
-    /// executes before the caller releases the gate. The returned
-    /// future is owned by the caller: dropping it before completion
-    /// cancels the wait (no publication happens without the epoch),
-    /// and cancelling `token` wakes deadline sleeps promptly.
+    /// Run after awaiting the epoch from `waiter`; `token` cancels the run.
     pub async fn run<S: EventSink>(
         self,
         waiter: EpochWaiter,
@@ -196,10 +164,7 @@ impl<T: PolicyTarget> PreparedExperiment<T> {
         self.run_from_epoch(epoch, token, sink).await
     }
 
-    /// Run from an already-captured epoch (e.g. `EpochGate::start`).
-    ///
-    /// The epoch must come from its gate (`EpochGate::start`/`started` or a
-    /// waiter): arbitrary instants bypass the single-epoch gate contract.
+    /// Run from an epoch captured by an [`EpochGate`] or its waiter.
     pub async fn run_from_epoch<S: EventSink>(
         self,
         epoch: Instant,
@@ -236,12 +201,8 @@ impl<T: PolicyTarget> PreparedExperiment<T> {
         }
     }
 
-    /// Convenience: create a gate, run the schedule, and drive a
-    /// caller workload from the same epoch.
-    ///
-    /// The gate starts before either side runs, so the schedule and
-    /// the workload observe the identical captured epoch. Returns the
-    /// experiment outcome plus the workload output.
+    /// Run the schedule and caller workload from the same captured epoch.
+    /// Returns the experiment outcome and workload output.
     pub async fn run_with_workload<S, F, W>(
         self,
         token: CancellationToken,

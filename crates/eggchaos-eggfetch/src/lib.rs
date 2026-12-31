@@ -1,37 +1,5 @@
-//! Composable in-process Eggfetch `Dialer` integration.
-//!
-//! Eggfetch remains the authority for HTTP framing, pooling, TLS, SNI, and
-//! certificate verification. This crate owns only physical-stream impairment:
-//! it decorates the successfully dialed stream returned by a caller-selected
-//! inner [`eggfetch_core::Dialer`] with a deterministic bidirectional fault
-//! policy.
-//!
-//! ```text
-//! inner Dialer
-//!    |
-//!    +-- dial(DialTarget)
-//!           |
-//!           +-- physical DialStream
-//!                  |
-//!                  +-- BidirectionalChaosStream
-//!                         |
-//!                         +-- EggFetch HTTP/TLS/pooling
-//! ```
-//!
-//! The inner dialer is the sole authority for resolution, routing,
-//! authentication, timeout, and connect errors. Eggchaos never performs a
-//! second dial after the inner dialer succeeds and never inspects HTTP,
-//! TLS, headers, or payload bytes.
-//!
-//! The physical connection is the deterministic fault unit: all logical
-//! requests sharing one keep-alive or multiplexed `H2` connection share one
-//! connection key and one chaos realization. There is no per-request
-//! transport-fault identity.
-//!
-//! Because Eggfetch receives a type-erased stream, per-connection evidence
-//! is delivered out of band through an optional [`ConnectionObserver`].
-//! The adapter itself retains no connection history and spawns no
-//! background tasks.
+//! Composable Eggfetch [`Dialer`] integration for physical-stream faults.
+//! Eggfetch retains HTTP/TLS ownership; one pooled connection shares one fault identity.
 #![forbid(unsafe_code)]
 
 use std::{
@@ -48,11 +16,7 @@ use eggchaos_core::{BidirectionalChaosStream, FaultPlan, LiveBidirectionalEviden
 use eggfetch_core::{DialError, DialErrorKind, DialFuture, DialStream, DialTarget, Dialer};
 use tokio::{net::lookup_host, time::timeout};
 
-/// First physical connection ordinal assigned by a new adapter instance.
-///
-/// Ordinals count successfully wrapped physical connections starting here.
-/// They are adapter-local and deterministic for a deterministic dial
-/// sequence; they are not shared across adapter instances.
+/// First successfully wrapped physical connection ordinal.
 pub const INITIAL_CONNECTION_ORDINAL: u64 = 1;
 
 /// Maximum byte length of a caller-supplied integration identity.
@@ -120,12 +84,7 @@ fn truncate_to_bytes(input: &str, max_bytes: usize) -> String {
     input[..end].to_owned()
 }
 
-/// Stable inputs for deterministic physical connection-key derivation.
-///
-/// A provider may depend on the adapter-local physical connection ordinal,
-/// the logical [`DialTarget`], and the caller-configured integration
-/// identity. It must not depend on logical HTTP request order, task IDs,
-/// wall-clock timestamps, random UUIDs, or scheduler order.
+/// Inputs available to deterministic physical connection-key providers.
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectionKeyContext<'a> {
     /// Adapter-local physical connection ordinal (`1, 2, ...`).
@@ -136,17 +95,9 @@ pub struct ConnectionKeyContext<'a> {
     pub integration_id: &'a str,
 }
 
-/// Caller-controlled deterministic physical connection-key source.
-///
-/// Equal keys select equal deterministic fault-local namespaces where all
-/// other derivation inputs match, so collisions are allowed only when the
-/// caller explicitly selects them.
+/// Caller-controlled source of deterministic physical connection keys.
 pub trait ConnectionKeyProvider: Send + Sync + 'static {
-    /// Derive the connection key for one physical dial.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`KeyError`] to fail the dial before bytes are exposed.
+    /// Derive a key for one physical dial; errors fail the dial before handoff.
     fn connection_key(&self, ctx: &ConnectionKeyContext<'_>) -> Result<u64, KeyError>;
 }
 
@@ -159,10 +110,7 @@ where
     }
 }
 
-/// Default provider: the connection key is the physical ordinal.
-///
-/// This preserves the historical direct-dialer behavior where connection
-/// `n` compiles fault namespaces from key `n`.
+/// Default provider using the physical connection ordinal as its key.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DefaultConnectionKeyProvider;
 
@@ -189,14 +137,8 @@ pub struct ConnectionReport {
     pub evidence: LiveBidirectionalEvidence,
 }
 
-/// Synchronous hook invoked once per successfully wrapped physical dial.
-///
-/// The hook fires before the stream is handed to Eggfetch, so observer
-/// failure (including a panic, which propagates) can never corrupt a
-/// stream Eggfetch already owns. The hook must be non-blocking and must
-/// not retain payload bytes; only bounded metadata and the shareable
-/// evidence handle are provided. Abrupt stream drops after handoff are
-/// representable as live counters that simply stop advancing.
+/// Synchronous hook invoked before each wrapped stream is handed to Eggfetch.
+/// Implementations must be non-blocking and retain only bounded metadata.
 pub trait ConnectionObserver: Send + Sync + 'static {
     /// Observe one wrapped physical connection.
     fn on_connection(&self, report: &ConnectionReport);
@@ -228,11 +170,7 @@ pub struct ConnectionRecord {
     pub evidence: LiveBidirectionalEvidence,
 }
 
-/// Bounded test observer with explicit capacity and oldest-first eviction.
-///
-/// When full, the oldest record is dropped to admit the newest one. This
-/// collector exists for tests and small harnesses; production consumers
-/// should implement [`ConnectionObserver`] over their own bounded sink.
+/// Bounded test observer that evicts the oldest record when full.
 #[derive(Debug)]
 pub struct RecordingObserver {
     capacity: usize,
@@ -302,10 +240,6 @@ impl ConnectionObserver for RecordingObserver {
 }
 
 /// Direct TCP dialer used by the convenience path.
-///
-/// This is the only dialer that performs DNS resolution and TCP
-/// connecting. It exists so the direct convenience mode composes over the
-/// same single chaos wrapping path as any caller-supplied dialer.
 #[derive(Debug, Clone)]
 pub struct DirectDialer {
     connect_timeout: Duration,
@@ -319,12 +253,7 @@ impl DirectDialer {
         }
     }
 
-    /// Set the bounded physical connect timeout.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ChaosConfigError`] when the timeout is zero or exceeds
-    /// [`MAX_CONNECT_TIMEOUT`].
+    /// Set the physical connect timeout; rejects zero or values above [`MAX_CONNECT_TIMEOUT`].
     pub fn with_connect_timeout(mut self, timeout: Duration) -> Result<Self, ChaosConfigError> {
         if timeout.is_zero() || timeout > MAX_CONNECT_TIMEOUT {
             return Err(ChaosConfigError::ConnectTimeoutTooLong);
@@ -388,17 +317,8 @@ impl Dialer for DirectDialer {
     }
 }
 
-/// Composable Eggfetch dialer: wraps an arbitrary inner dialer's physical
-/// stream with a live bidirectional fault policy.
-///
-/// `ChaosDialer<DirectDialer>` (the default) preserves the historical
-/// direct-dial convenience. `ChaosDialer<D>` for any caller-selected `D`
-/// decorates that dialer's route without duplicating its connect logic.
-///
-/// One adapter instance owns one upstream and one downstream [`LivePolicy`]
-/// authority shared by every connection it wraps. An already-open pooled
-/// connection observes supported live generations at the physical stream
-/// transition boundary; no reconnect is required to publish a new plan.
+/// Wrap an inner dialer's physical streams with live bidirectional fault policies.
+/// Existing pooled connections observe policy updates at stream transition boundaries.
 pub struct ChaosDialer<D = DirectDialer> {
     inner: D,
     upstream: LivePolicy,
@@ -459,12 +379,7 @@ impl ChaosDialer<DirectDialer> {
         )
     }
 
-    /// Set the bounded physical connect timeout of the direct dialer.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ChaosConfigError`] when the timeout exceeds
-    /// [`MAX_CONNECT_TIMEOUT`].
+    /// Set the direct dialer's physical connect timeout.
     pub fn with_connect_timeout(self, timeout: Duration) -> Result<Self, ChaosConfigError> {
         Ok(Self {
             inner: self.inner.with_connect_timeout(timeout)?,
@@ -505,13 +420,7 @@ impl<D> ChaosDialer<D> {
         }
     }
 
-    /// Set the caller integration identity mixed into key-derivation
-    /// inputs and reported with every connection.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ChaosConfigError`] when the identity exceeds
-    /// [`MAX_INTEGRATION_ID_BYTES`] bytes.
+    /// Set the caller identity used for key derivation and connection reports.
     pub fn with_integration_id(
         mut self,
         integration_id: impl Into<String>,
@@ -572,8 +481,6 @@ impl<D> ChaosDialer<D> {
             .map(|snapshot| snapshot.generation)
     }
 
-    /// Wrap one successfully dialed physical stream. This is the single
-    /// chaos wrapping path for both direct and composed dialers.
     fn wrap_stream(
         &self,
         stream: DialStream,
@@ -619,10 +526,7 @@ where
 {
     fn dial(&self, target: DialTarget) -> DialFuture<'_> {
         Box::pin(async move {
-            // The inner dialer owns route/connect behavior entirely: its
-            // error (kind and source) passes through untouched. Eggchaos
-            // never retries or redials; exactly one inner attempt happens
-            // per dial call.
+            // Preserve the inner dialer's error and never retry or redial.
             let stream = self.inner.dial(target.clone()).await?;
             self.wrap_stream(stream, &target)
         })

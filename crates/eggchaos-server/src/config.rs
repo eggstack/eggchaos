@@ -43,7 +43,7 @@ pub struct AdminFileConfig {
     /// Explicit opt-in for non-loopback exposure.
     #[serde(default)]
     pub public_admin: bool,
-    /// Bearer token. Prefer an environment/file indirection in deployment.
+    /// Bearer token.
     pub auth_token: Option<String>,
 }
 
@@ -60,8 +60,6 @@ impl std::fmt::Debug for AdminFileConfig {
     }
 }
 
-// M059: the manual impl redacts `admin.auth_token` token material and omits
-// the `runtime` mirror; the omitted field is intentional, not an oversight.
 #[allow(clippy::missing_fields_in_debug)]
 impl std::fmt::Debug for NativeConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -257,10 +255,6 @@ impl NativeConfig {
     }
 
     /// Parse config plus the optional native-admin Host/Origin allowlist.
-    ///
-    /// The allowlist is returned separately to preserve the existing public
-    /// configuration DTO shapes; callers starting the listener should pass it
-    /// to `NativeAdmin::start_with_allowed_hosts`.
     pub fn parse_with_admin_allowed_hosts(
         text: &str,
     ) -> Result<(Self, Option<Vec<String>>), NativeConfigError> {
@@ -268,7 +262,7 @@ impl NativeConfig {
         let allowed_hosts = take_admin_allowed_hosts(&mut value)?;
         let config: Self = value.try_into().map_err(NativeConfigError::Toml)?;
         validate_admin_settings(&config, allowed_hosts.as_deref())?;
-        if config.proxies.len() > 1024 {
+        if config.proxies.len() > crate::runtime::MAX_STREAM_PROXIES {
             return Err(NativeConfigError::Field {
                 field: "proxy".into(),
                 message: "too many proxies".into(),
@@ -365,8 +359,7 @@ impl NativeConfig {
                 message: "config file exceeds the 1 MiB limit".into(),
             });
         }
-        // Cap the read itself: the file can grow between the metadata check
-        // and the read, so `take` bounds the actual bytes consumed.
+        // Bound the read in case the file grows after the metadata check.
         let file = tokio::fs::File::open(path.as_ref()).await?;
         let mut limited = file.take(MAX_CONFIG_BYTES + 1);
         let mut text = String::new();
@@ -515,8 +508,7 @@ impl ProxyFileConfig {
                 field: "fault".into(),
                 message: e.to_string(),
             })?;
-        // Live policies initialize from these plans on import; the native
-        // authority owns publication from there.
+        // Imported plans initialize live policies; publication remains runtime-owned.
         proxy.validate().map_err(|error| NativeConfigError::Field {
             field: "proxy".into(),
             message: error.to_string(),
@@ -526,8 +518,6 @@ impl ProxyFileConfig {
 }
 
 impl FaultFileConfig {
-    // M059: per-kind native v1 validation arms; splitting would fork the
-    // single fault-type dispatch contract.
     #[allow(clippy::too_many_lines)]
     fn compile(&self) -> Result<FaultSpec, NativeConfigError> {
         let id = FaultId::new(self.id.clone()).map_err(|e| NativeConfigError::Field {

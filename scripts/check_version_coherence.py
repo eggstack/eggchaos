@@ -1,29 +1,11 @@
 #!/usr/bin/env python3
-"""M055 version-coherence authority (stdlib only, no network, no mutation).
+"""Verify repository package versions agree with the workspace version.
 
-Derives the intended repository development package version from the Rust
-workspace (`[workspace.package].version` in the root `Cargo.toml`) and
-verifies that every first-party manifest agrees with it:
-
-- every workspace member crate inherits or resolves the workspace version;
-- every intra-workspace path dependency requirement equals it;
-- the Python remote-client version equals it;
-- the TypeScript remote-client version (plus lockfile) equals it;
-- the Python-native Python and Rust package versions equal it;
-- the Python-native local eggchaos dependency requirements equal it;
-- the internal benchmarks crate (separate workspace, `publish = false`)
-  package version and local eggchaos requirements equal it.
-
-Historical `v0.1.0` prose, provenance records, OpenAPI `1.0.0`, config
-schema v1, RNG v1, and compiler-semantics versions are out of scope and
-must not be rejected merely for containing an old number.
-
-Usage:
-    python3 scripts/check_version_coherence.py [--check] [--root DIR]
-    python3 scripts/check_version_coherence.py --fixture   # inline self-test
-
-Exit 0 with `{"version_coherence":"pass",...}` on success; exit 1 with
-`FAIL:` lines on any disagreement.
+Checks first-party manifests, path requirements, remote clients, native
+bindings, and the benchmarks crate; release prose and schema versions are
+out of scope. Stdlib only; exits 0 with JSON or 1 with FAIL lines.
+Usage: python3 scripts/check_version_coherence.py [--check] [--root DIR]
+       python3 scripts/check_version_coherence.py --fixture
 """
 
 import json

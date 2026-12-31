@@ -13,7 +13,7 @@ use tokio::net::TcpStream;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResetResult {
     /// An abortive close was initiated through a supported socket API.
-    /// Wire-level RST observation remains platform-dependent (M013).
+    /// Wire-level RST observation depends on platform support.
     Applied,
     /// The reset was attempted but the socket operation failed.
     Failed(String),
@@ -22,14 +22,9 @@ pub enum ResetResult {
     Unsupported(String),
 }
 
-/// Shared abortive-close control for one TCP socket.
-///
-/// The relay owns the wrapped streams, so the connection task cannot reclaim
-/// them to call socket options directly. Instead the wrapper carries shared
-/// flags: on a hard-reset request the task sets the flag and drops the relay
-/// future, and the wrapper's `Drop` applies `SO_LINGER=0` before close,
-/// which produces an abortive close (RST) on supported platforms. The
-/// outcome is recorded into the shared slot so evidence stays truthful.
+/// Shared control for abortive close of a relay-owned TCP socket.
+/// The connection task requests close and drops the relay; the wrapper applies
+/// zero linger on drop and records the outcome.
 #[derive(Debug, Default)]
 pub struct TcpResetHandle {
     reset_on_close: AtomicBool,
@@ -79,11 +74,8 @@ impl Drop for ResettableTcpStream {
         if !self.reset_on_close_requested() {
             return;
         }
-        // Abortive close through stable APIs only: converting to a
-        // socket2 handle lets us set zero linger before close, which
-        // discards buffers and emits RST on platforms that honor it.
-        // `std::net::TcpStream::set_linger` is still unstable, so socket2
-        // is used instead of unstable standard APIs or unsafe code.
+        // socket2 sets zero linger through stable safe APIs; the standard
+        // `TcpStream::set_linger` API remains unstable.
         let result = stream
             .into_std()
             .map_err(|error| error.to_string())

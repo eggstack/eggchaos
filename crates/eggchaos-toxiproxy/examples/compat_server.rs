@@ -1,25 +1,5 @@
-//! Standalone Toxiproxy compatibility server for smoke testing.
-//!
-//! Usage:
-//!
-//! ```text
-//! cargo run -p eggchaos-toxiproxy --example compat_server -- 127.0.0.1:8474
-//! cargo run -p eggchaos-toxiproxy --example compat_server -- 127.0.0.1:8475 post-v2.12-2026-09-25
-//! cargo run -p eggchaos-toxiproxy --example compat_server -- --allow-public 0.0.0.0:8474
-//! ```
-//!
-//! The first positional argument is the bind address (default
-//! `127.0.0.1:8474`). The optional second argument selects the
-//! compatibility profile:
-//!
-//! - `strict-v2.12` (default): the frozen v2.12 toxic surface. `GET
-//!   /version` returns `{"version":"2.12.0"}`.
-//! - `post-v2.12-2026-09-25`: opt-in pinned post-v2.12 snapshot
-//!   profile. Adds `packet_loss` and reports `{"version":"git"}` from
-//!   the source-build oracle.
-//!
-//! The compatibility API has no authentication or TLS. Non-loopback binding
-//! requires the explicit `--allow-public` flag and separate network/TLS controls.
+//! Standalone Toxiproxy compatibility server for local testing.
+//! The unauthenticated API requires explicit opt-in for non-loopback binds.
 
 use eggchaos_server::ControlState;
 use eggchaos_toxiproxy::{CompatProfile, ToxiproxyAdapter, ToxiproxyHttp};

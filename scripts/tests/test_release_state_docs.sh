@@ -1,21 +1,4 @@
 #!/usr/bin/env sh
-# M060/M062/M069 regression: release-state / current-doc drift guard.
-#
-# Proves `scripts/check_release_state_docs.py` still detects the named
-# drift classes while keeping the live repository clean:
-# - inline fixture passes (clean tree, every drift class fails when
-#   its specific phrase is reintroduced, unclosed registry produces
-#   a registry-state failure);
-# - real-tree --check passes (M058/M059/M062/M069 closed in registry and every
-#   named live document records the current/historical release authority
-#   without pre-publication prose);
-# - deliberate drift fails on a temp copy, without touching the real
-#   checkout (one named drift class per case);
-# - wiring is intact: `scripts/check.sh` invokes this test script
-#   and the `language-clients` CI job invokes the bare `--check`
-#   independently, so removing either still trips the other.
-#
-# Stdlib Python + POSIX sh only; well under one second.
 set -eu
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -26,17 +9,10 @@ WORKFLOW="$REPO_ROOT/.github/workflows/ci.yml"
 CHECK_SH="$REPO_ROOT/scripts/check.sh"
 [ -f "$GUARD" ] || fail "missing guard: $GUARD"
 
-# 1. Inline fixture: clean tree passes, every drift class fails.
 python3 "$GUARD" --fixture || fail "fixture self-test failed"
 
-# 2. Real-tree check: registry closed for M058/M059/M062/M069 and every named
-#    live document records the current/historical authority.
 python3 "$GUARD" --check || fail "real-tree --check failed"
 
-# 3. Deliberate drift fails on a temp copy: corrupt one named
-#    (file, phrase) pair and prove --check rejects it on the temp
-#    tree without modifying the real checkout. We exercise one drift
-#    class per case so a single failure points at the regression.
 python3 - "$GUARD" <<'PY' || exit 1
 import sys
 from pathlib import Path
@@ -126,11 +102,8 @@ for label, mutate_fn, doc in cases:
 print("deliberate-drift negative tests ok")
 PY
 
-# 4. Wiring: the cheap guard must live in scripts/check.sh ...
 grep -q "test_release_state_docs\.sh" "$CHECK_SH" \
     || fail "scripts/check.sh must invoke test_release_state_docs.sh"
-# ... and independently in one existing CI job (language-clients),
-# so removing the local check still trips CI.
 [ -f "$WORKFLOW" ] || fail "missing workflow: $WORKFLOW"
 if ! awk '
   /^  language-clients:$/ { in_job=1; next }
@@ -140,8 +113,6 @@ if ! awk '
 ' "$WORKFLOW"; then
   fail "language-clients job must invoke check_release_state_docs.py --check"
 fi
-# No dedicated CI job for release-state docs (M060 forbids a second
-# authority and a new job).
 if grep -q "^  release-state-docs:" "$WORKFLOW"; then
   fail "must not add a dedicated release-state-docs CI job"
 fi

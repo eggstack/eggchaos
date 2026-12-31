@@ -1,26 +1,7 @@
-#!/usr/bin/env python3
-"""M060/M062 release-state/current-documentation drift guard.
-
-`plans/registry.md` remains the sole hand-maintained milestone-status
-authority. This guard does not create a second one: it derives
-whether the published release milestone is `closed` from the registry
-table and then checks a small, named set of live documents for
-concrete claims that contradict that derivation.
-
-The guard remains narrowly scoped to named release-state documents
-(first added under M060, extended for the v0.2.1 release under M062 and
-for the v0.2.2 release under M069). It
-checks explicit positive/negative fixtures so a stale
-phrase fails and historical context does not. It scans only the named
-current-state documents, never historical numbered plans, ADRs,
-closures, or retained evidence. It is stdlib-only, no network access,
-no Git state mutation.
+"""Check named release-state documents for drift against the registry.
 
 Usage:
-    python3 scripts/check_release_state_docs.py [--check]
-
-Exit 0 on success with `{"release_state_docs":"pass",...}`. Exit 1 on
-drift with `FAIL:` lines.
+    python3 scripts/check_release_state_docs.py [--check|--fixture]
 """
 
 from __future__ import annotations
@@ -34,10 +15,6 @@ from typing import Iterable, List, Tuple
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REGISTRY_PATH = REPO_ROOT / "plans" / "registry.md"
 
-# Published-release milestones whose `closed` claims are asserted by
-# this guard. M058 remains the v0.2.0 historical publication authority;
-# M069 is the current v0.2.2 publication authority; M062 remains the
-# historical v0.2.1 authority.
 PUBLISHED_RELEASE_MILESTONES = ("M058", "M062")
 CURRENT_RELEASE_MILESTONES = ("M069",)
 PRE_PUBLICATION_HARDENING_MILESTONES = ("M059",)
@@ -69,26 +46,7 @@ def parse_registry_milestone_status(text: str) -> dict:
     return statuses
 
 
-# A claim is `(regex, doc_path, friendly label)`. The regex must match
-# a substring that contradicts the registered state, OR (for negative
-# anchors) must NOT match when the registered state implies that it
-# should match. Each claim is encoded as a tuple
-# `(kind, milestone, regex, doc_path, label)`:
-#
-#   - kind "must_be_absent": the substring must not appear in the doc
-#     while the milestone is in the claimed state.
-#   - kind "must_be_present": the substring must appear in the doc
-#     while the milestone is in the claimed state.
-#   - kind "forbidden_phrase": the phrase must not appear in the doc
-#     regardless of milestone state when it represents a known stale
-#     form (e.g. "do not tag", "publication requires M058/M059").
-#
-# Each claim is paired with a `kind` of condition. The guard fails if
-# the condition is violated on the live documents.
 CLAIMS = [
-    # --- M058 is closed (v0.2.0 is a historical published release) ---
-    # SECURITY.md must show v0.2.x as the current supported line and
-    # must NOT treat v0.2.0 as future publication.
     (
         "must_be_present",
         "M058",
@@ -110,7 +68,6 @@ CLAIMS = [
         "SECURITY.md",
         "SECURITY.md must not describe v0.2.x as pre-release",
     ),
-    # Release notes for v0.2.0 must record its publication, not current status.
     (
         "must_be_present",
         "M058",
@@ -132,8 +89,6 @@ CLAIMS = [
         "docs/release-notes-v0.2.0.md",
         "v0.2.0 release notes must identify the release as superseded",
     ),
-    # architecture/overview.md: must NOT describe M058 as blocked on M059
-    # or M059 as the pre-publication hardening that still gates publication.
     (
         "must_be_absent",
         "M058",
@@ -148,8 +103,6 @@ CLAIMS = [
         "architecture/overview.md",
         "overview must record M058 closed",
     ),
-    # architecture/tooling-distribution.md: registry narrative must not
-    # say "M058 is `ready`".
     (
         "must_be_absent",
         "M058",
@@ -157,7 +110,6 @@ CLAIMS = [
         "architecture/tooling-distribution.md",
         "tooling-distribution must not describe M058 as ready",
     ),
-    # --- M059 is closed (pre-publication hardening authority) ---
     (
         "must_be_absent",
         "M059",
@@ -186,7 +138,6 @@ CLAIMS = [
         ".github/workflows/release.yml",
         "release.yml must not retain a stale M058-blocked comment",
     ),
-    # --- Tooling claim: npm ci is the install path ---
     (
         "must_be_absent",
         "M058",
@@ -201,8 +152,6 @@ CLAIMS = [
         "architecture/tooling-distribution.md",
         "tooling-distribution must reference the actual install command",
     ),
-    # --- Tooling claim: Python-native crate root denies unsafe, the
-    #     allowance is module-scoped to the macro-facing bridge.
     (
         "must_be_absent",
         "M058",
@@ -217,7 +166,6 @@ CLAIMS = [
         "architecture/tooling-distribution.md",
         "tooling-distribution must describe the deny boundary",
     ),
-    # --- M069 is closed and v0.2.2 is the current published release ---
     (
         "must_be_present",
         "M069",
@@ -267,8 +215,6 @@ CLAIMS = [
         "architecture/tooling-distribution.md",
         "tooling-distribution must record M069 closed",
     ),
-    # --- v0.2.1 is historical: its notes must point at the superseding
-    #     release and must not claim to be current.
     (
         "must_be_absent",
         "M062",
@@ -290,7 +236,6 @@ def evaluate(statuses: dict, *, root: Path = REPO_ROOT) -> List[Tuple[str, str, 
     """Return a list of `FAIL:` tuples for any guard violation."""
     failures: List[Tuple[str, str, str]] = []
 
-    # Derive the milestone states the guard cares about.
     for ms in PUBLISHED_RELEASE_MILESTONES:
         if statuses.get(ms) != "closed":
             failures.append(
@@ -319,13 +264,8 @@ def evaluate(statuses: dict, *, root: Path = REPO_ROOT) -> List[Tuple[str, str, 
                 )
             )
 
-    # Apply claim conditions.
     for kind, milestone, regex, doc_path, label in CLAIMS:
         ms_status = statuses.get(milestone)
-        # The condition only applies when the milestone is in the
-        # claimed state. If the registry has not closed that milestone
-        # yet, the claim is dormant — its textual assertions are not
-        # applicable. (The registry-state failures above still trip.)
         if milestone in PUBLISHED_RELEASE_MILESTONES + CURRENT_RELEASE_MILESTONES + PRE_PUBLICATION_HARDENING_MILESTONES:
             if ms_status != "closed":
                 continue
@@ -355,7 +295,6 @@ def run_fixture() -> bool:
 
     ok_total = True
 
-    # Case 1: clean registry + clean docs passes.
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         (base / "plans").mkdir()
@@ -426,7 +365,6 @@ def run_fixture() -> bool:
             for f in fails:
                 print(f"    {f}")
 
-    # Case 2: drift on SECURITY.md (pre-publication row still says "until v0.2.0 is published").
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         (base / "plans").mkdir()
@@ -457,7 +395,6 @@ def run_fixture() -> bool:
             for f in fails:
                 print(f"    {f}")
 
-    # Case 3: drift on release notes (M058 still described as ready).
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         (base / "plans").mkdir()
@@ -492,7 +429,6 @@ def run_fixture() -> bool:
             for f in fails:
                 print(f"    {f}")
 
-    # Case 4: drift on tooling-distribution (`npm install` / crate-root `allow`).
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         (base / "plans").mkdir()
@@ -527,7 +463,6 @@ def run_fixture() -> bool:
             for f in fails:
                 print(f"    {f}")
 
-    # Case 5: drift on overview (M059 ready / M058 blocked).
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         (base / "plans").mkdir()
@@ -562,7 +497,6 @@ def run_fixture() -> bool:
             for f in fails:
                 print(f"    {f}")
 
-    # Case 6: drift on release.yml (M058-blocked comment).
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         (base / "plans").mkdir()
@@ -601,7 +535,6 @@ def run_fixture() -> bool:
             for f in fails:
                 print(f"    {f}")
 
-    # Case 7: registry not closed -> registry-state failure.
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         (base / "plans").mkdir()

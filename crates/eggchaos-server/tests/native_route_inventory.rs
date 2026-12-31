@@ -1,10 +1,4 @@
-//! Route inventory proof: every `NATIVE_OPERATIONS` entry resolves against
-//! a live native admin listener, and every error body uses the shared
-//! protocol error envelope.
-//!
-//! A missing route and a missing resource both answer 404, so this test
-//! asserts the envelope `message` is never `"route not found"` and that
-//! each operation returns its documented status family.
+//! Verify operation routing and the shared native error envelope.
 
 use eggchaos_server::{AdminConfig, ControlState, NativeAdmin};
 use eggfetch_core::Client;
@@ -57,8 +51,6 @@ fn assert_routed(status: u16, json: &serde_json::Value, context: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// M059: full native operation inventory; splitting would fork the
-// per-operation coverage sequence.
 #[allow(clippy::too_many_lines)]
 async fn every_native_operation_resolves_on_the_live_server() {
     let state = ControlState::default();
@@ -227,7 +219,7 @@ async fn every_native_operation_resolves_on_the_live_server() {
         None
     );
     assert_eq!(status, 200);
-    // Allow the v1 run to finish before cancelling so the record exists.
+    // Finish V1 so its record exists before cancellation.
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let (status, _) = call!(
         "cancelScenario",

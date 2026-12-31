@@ -1,15 +1,8 @@
 //! Scenario schedule v2 run record, status, and evidence types.
 //!
-//! These types are the bounded evidence contract for a v2 schedule
-//! run. They deliberately reuse the v1 status vocabulary where it
-//! matches (Pending, Running, Completed, Failed, Cancelling,
-//! Cancelled) and add v2-only fields: schedule fingerprint, isolation
-//! policy, cleanup policy, scheduled vs applied timing, per-event
-//! target generations, and post-run cleanup outcome.
-//!
-//! Nothing in this file executes; the driver lives in
-//! [`crate::driver`]. These types stay JSON/TOML-free so consumers can
-//! serialize them through their own explicit wire DTOs.
+//! These types are JSON/TOML-free; the driver lives in [`crate::driver`].
+//! Status names reuse v1 where they match and add v2 fingerprint, timing,
+//! generation, and cleanup fields.
 
 use eggchaos_core::Direction;
 use serde::{Deserialize, Serialize};
@@ -60,8 +53,7 @@ pub struct ScheduleResource {
     pub transport: ScheduleTransport,
 }
 
-/// Per-event evidence produced by the v2 driver. Carries the
-/// scheduled/applied timing split required by ADR 004.
+/// Per-event schedule and publication evidence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScheduleEventResult {
     /// Stable zero-based compiled index.

@@ -1,18 +1,5 @@
-//! Datagram-related `ControlState` methods.
-//!
-//! M052 splits the historically large `runtime/control.rs` impl block
-//! by responsibility. This file owns every datagram proxy, datagram
-//! fault, datagram plan, and datagram association method on
-//! [`ControlState`]. The runtime authority is unchanged: each method
-//! is a thin shim over `RuntimeInner::datagrams` plus the existing
-//! `map_datagram_error` translation. Public surface, error
-//! categories, generation semantics, and expected-generation
-//! publication rules are byte-identical to the pre-M052 inline
-//! implementation; this split is purely textual.
-//!
-//! See `runtime/control.rs` for the rest of the `ControlState`
-//! surface (metrics, stream proxies, plan publication, scenarios,
-//! shutdown, reset).
+//! Datagram control methods for [`ControlState`].
+//! Mutations delegate to the shared datagram runtime authority.
 
 use std::time::Duration;
 
@@ -163,14 +150,7 @@ impl ControlState {
         Ok(self.next_generation())
     }
 
-    /// Add a datagram fault to one direction.
-    ///
-    /// This is the single HTTP-independent datagram fault mutation
-    /// authority shared by the native admin route and `eggchaos-embed`:
-    /// same-direction duplicate detection, cross-direction ID uniqueness
-    /// (required for path lookup), plan reconstruction, and
-    /// generation-guarded publication all live here. Wire DTO conversion
-    /// stays with the callers.
+    /// Add a fault whose ID is unique across directions for path lookup.
     pub async fn add_datagram_fault(
         &self,
         name: &str,
@@ -183,10 +163,7 @@ impl ControlState {
                 "datagram fault already exists".into(),
             ));
         }
-        let other_direction = match direction {
-            Direction::Upstream => Direction::Downstream,
-            Direction::Downstream => Direction::Upstream,
-        };
+        let other_direction = direction.opposite();
         if self
             .get_datagram_plan(name, other_direction)
             .await
@@ -208,10 +185,8 @@ impl ControlState {
         let next = self
             .publish_datagram_plan(name, direction, plan, seed, Some(generation))
             .await?;
-        // A concurrent publish to the opposite direction between the
-        // cross-direction check and the guarded publish can still create a
-        // duplicate ID across directions. Re-validate after publication and
-        // compensate with a removal so the path-lookup invariant holds.
+        // Revalidate after publication and compensate if an opposite-direction
+        // race violates path-lookup ID uniqueness.
         if self
             .get_datagram_plan(name, other_direction)
             .await

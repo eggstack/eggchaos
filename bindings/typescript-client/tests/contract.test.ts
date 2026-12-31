@@ -32,7 +32,6 @@ function findSnapshot(): string {
       readFileSync(candidate, "utf-8");
       return candidate;
     } catch {
-      // try next
     }
   }
   throw new Error("contract snapshot not found");

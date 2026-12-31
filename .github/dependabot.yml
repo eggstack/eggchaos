@@ -1,8 +1,4 @@
-# M059: grouped weekly dependency coverage for every independent
-# update surface. Bounded open-PR counts avoid one-PR-per-transitive
-# noise. Cargo groups stay minor/patch-scoped per ecosystem; major
-# migrations (notably eggserve-server 0.4.x) remain explicitly planned
-# work, never a Dependabot drive-by.
+# Bounded PR counts limit update noise; major Cargo updates stay separate.
 version: 2
 updates:
   - package-ecosystem: "cargo"
@@ -15,18 +11,8 @@ updates:
           - "eggress-relay"
           - "eggfetch-core"
           - "eggserve-*"
-      # M067: every other crate the root [workspace.dependencies] table
-      # declares is inherited by workspace members that the three sibling
-      # workspaces reach by path, so a root bump re-resolves each sibling
-      # lockfile and the M059 coherence guard compares all four
-      # resolutions. Grouping the set keeps the weekly fan-out to one
-      # reviewable PR instead of one PR per crate. Grouping cannot
-      # *complete* a cross-workspace bump: Dependabot updates one
-      # directory per pull request, so a grouped root bump still needs
-      # the sibling lockfiles refreshed before
-      # `check_lock_coherence.py --check` passes (see
-      # `architecture/tooling-distribution.md` section 2, dependency-bump
-      # landing path).
+      # A grouped root update may still need sibling lockfile refreshes because
+      # Dependabot updates one directory per pull request.
       workspace-inherited:
         patterns:
           - "arc-swap"
@@ -47,8 +33,6 @@ updates:
           - "tokio-util"
           - "toml"
           - "tracing"
-        # Majors stay individual and explicitly planned, never a drive-by
-        # inside the routine group.
         update-types:
           - "minor"
           - "patch"

@@ -1,12 +1,5 @@
-//! Fixed-target UDP runtime. This is deliberately a sibling to the TCP
-//! connection supervisor: UDP associations own message boundaries and one
-//! connected upstream socket each.
-//!
-//! The implementation is split into cohesive private modules behind one
-//! [`DatagramRuntime`] authority: `model` (validated configuration, views,
-//! and evidence), `registry` (proxy/listener/association registry and control
-//! surface), `association` (setup, worker loop, and teardown), `supervisor`
-//! (listener loop and admission), and `tests` (runtime regression suite).
+//! Fixed-target UDP runtime with one connected upstream socket per association.
+//! The registry owns shared state; associations own datagram processing.
 
 use std::time::Duration;
 

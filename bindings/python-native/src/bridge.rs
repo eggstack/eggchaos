@@ -1,13 +1,7 @@
-//! PyO3 macro-facing layer: exception types, `Fault`, and `Service`.
+//! PyO3 macro-facing layer for exceptions, `Fault`, and `Service`.
 //!
-//! The `#[pyclass]` / `#[pymethods]` / `create_exception!` expansions are
-//! framework-owned FFI glue containing `unsafe`; the module-scoped
-//! allowance below covers exactly that generated code. Handwritten
-//! `unsafe` remains forbidden here and everywhere else (see the
-//! crate-root FFI safety note and the `check_python_native.sh` audit).
-//!
-//! M059: narrowest compiler-enforceable PyO3 boundary — macro layer
-//! allows, every ordinary implementation module denies (see convert.rs).
+//! The allowance covers generated FFI glue only; handwritten `unsafe`
+//! remains forbidden.
 #![allow(unsafe_code)]
 
 use pyo3::prelude::*;

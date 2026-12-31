@@ -1,9 +1,4 @@
-//! Scenario v2 source/compiler/fingerprint errors.
-//!
-//! The v2 model is a control-plane scheduler above the existing stream and
-//! datagram fault engines. It does not change the engines themselves, so
-//! schedule validation can fail outright (no run, no side effects) and
-//! compilation failures are unrelated to data-plane correctness.
+//! Validation and compilation errors for Scenario v2 schedules.
 
 use thiserror::Error;
 

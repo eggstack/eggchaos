@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::net::TcpListener;
 
-use crate::{ControlError, ControlState, NativeConfigError};
+use crate::{ControlError, ControlState};
 use eggchaos_core::Direction;
 use eggchaos_protocol::ErrorEnvelopeV1;
 
@@ -139,7 +139,7 @@ impl AuthFailureBudget {
     }
 }
 
-/// Returns whether a token contains at least 32 non-whitespace bytes.
+/// Return whether a token has at least 32 non-whitespace bytes.
 pub(crate) fn has_public_token_strength(token: &str) -> bool {
     token
         .bytes()
@@ -317,8 +317,6 @@ impl NativeAdmin {
     }
 
     /// Start the native admin API with additional accepted Host/Origin authorities.
-    ///
-    /// This additive entry point preserves the existing [`AdminConfig`] shape.
     pub async fn start_with_allowed_hosts(
         config: AdminConfig,
         state: ControlState,
@@ -385,7 +383,6 @@ impl NativeAdmin {
     }
 }
 
-/// Bounded native error envelope shared with `eggchaos-protocol`.
 fn envelope(code: &str, message: &str) -> ErrorEnvelopeV1 {
     ErrorEnvelopeV1::new(code, message)
 }
@@ -500,8 +497,7 @@ async fn handle_request(
     let method = head.method().as_str().to_owned();
     let path = head.target().path().to_owned();
     let body = body.read_all().await.map_err(|error| {
-        // Typed limit check: only oversize bodies are 413; other
-        // I/O/internal errors are 400. Never match message text.
+        // Classify oversized bodies by typed errors, not message text.
         if error.is_limit_exceeded() {
             ServiceError::rejected(413, error.to_string())
         } else {
@@ -644,8 +640,6 @@ fn parse_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, RouteOut
     serde_json::from_slice(body).map_err(|error| RouteOutcome::BadJson(error.to_string()))
 }
 
-// M059: single native route table; splitting would fork the
-// method/segment dispatch contract.
 #[allow(clippy::too_many_lines)]
 async fn route(method: &str, segments: &[&str], body: &[u8], state: &ControlState) -> RouteOutcome {
     use crate::operations as ops;
@@ -1049,10 +1043,6 @@ fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
         == 0
 }
 
-/// Peek the `version` field of a scenario apply body without fully
-/// parsing it, so version-aware dispatch can route v1 documents to
-/// the v1 path and v2 schedules to the v2 path. Returns `None` when
-/// the body is not JSON or carries no numeric version.
 fn version_of(body: &[u8]) -> Option<u32> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     value.get("version")?.as_u64()?.try_into().ok()
@@ -1076,16 +1066,6 @@ fn text_response(body: String) -> Response {
         .expect("static header is valid")
         .body(ResponseBody::Bytes(body.into_bytes()))
         .expect("status and body are valid")
-}
-
-/// Keep this import in the public dependency audit: configuration errors are
-/// intentionally translated at the file boundary, never leaked as debug maps.
-#[allow(dead_code)]
-// M059: by-value error keeps the translation call sites infallible without
-// borrowing the consumed outcome value.
-#[allow(clippy::needless_pass_by_value)]
-fn _config_error_kind(error: NativeConfigError) -> String {
-    error.to_string()
 }
 
 #[cfg(test)]
@@ -1232,9 +1212,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    // M059: end-to-end datagram HTTP lifecycle; splitting would fork the
-    // shared-runtime assertion sequence. The 0.5 assertion is the exact
-    // configured loss probability round-trip.
     #[allow(clippy::too_many_lines, clippy::float_cmp)]
     async fn datagram_http_resources_mutate_the_shared_runtime_and_reset_globally() {
         let target = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();

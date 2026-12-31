@@ -51,6 +51,15 @@ impl Direction {
             Self::Downstream => "downstream",
         }
     }
+
+    /// Return the opposite direction.
+    #[must_use]
+    pub const fn opposite(self) -> Self {
+        match self {
+            Self::Upstream => Self::Downstream,
+            Self::Downstream => Self::Upstream,
+        }
+    }
 }
 
 /// Transport capabilities that an embedding runtime may expose.

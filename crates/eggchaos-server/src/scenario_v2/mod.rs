@@ -1,16 +1,4 @@
-//! Deterministic bounded scenario v2 source language, compiler, portable
-//! replay identity, and shared schedule driver.
-//!
-//! The pure semantic authority (source language, compiler, fingerprint,
-//! run evidence) and the schedule driver now live in
-//! `eggchaos_experiment`, the consumer-neutral crate both the server
-//! and embedded harnesses build on. This module keeps the server's
-//! `ControlState` driver wiring (`runtime`), its test suites, and
-//! source-compatible re-exports of every previously public symbol.
-//!
-//! The module remains a pure control-plane addition on top of the
-//! stream/datagram policy publication machinery. The driver never
-//! addresses sockets or runtime `run_id`s.
+//! Deterministic Scenario V2 compiler and server runtime wiring.
 
 pub(crate) mod runtime;
 

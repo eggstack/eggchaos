@@ -1,40 +1,6 @@
 #!/usr/bin/env sh
-# M059 WP6: Rust public-API regression gate.
-#
-# Two complementary baselines (cargo-semver-checks 0.50.0, run on a
-# current stable toolchain — never the 1.89 MSRV compiler):
-#
-# 1. Activation snapshot 0f8a8eb: the final candidate must introduce
-#    ZERO public-API drift relative to activation. Any failure here is
-#    an M059 regression and fails the gate.
-# 2. Qualified M057 candidate 818e567: diagnostic census. The only
-#    permitted delta is exactly the four explicitly decided
-#    pre-release extensions below; any additional finding fails.
-#
-# M059 compatibility decision (recorded in the M059 closure evidence):
-# the three M057-to-activation extensions are frozen v0.2.0 surface
-# requirements that cannot be restored without contradicting
-# correctness invariants, and 0.2.0 is unpublished at this API
-# (crates.io carries only 0.1.0). The qualified baseline advances to
-# the immutable v0.2.0 tag at publication, as the M059 plan
-# anticipates. This gate pins that census mechanically: a fourth
-# finding, or any M059-own delta, fails closed.
-#
-# Decided M057 census (lint :: crate :: item):
-# - enum_variant_added :: eggchaos-core :: ValidationError:DurationTooLong
-# - enum_variant_added :: eggchaos-core :: ValidationError:TooManyFaults
-# - enum_variant_added :: eggchaos-core :: ValidationError:GenerationOverflow
-#   (bounded-limit failure modes: 24h duration cap, 256-stage ceiling,
-#   generation overflow. Removing them would delete documented
-#   failure modes owned by the bounded-everything invariant.)
-# - constructible_struct_adds_field :: eggchaos-experiment :: CompiledScenarioV2.total_duration_ns
-#   (M058-frozen Scenario V2 fingerprint input; removing it
-#   contradicts the frozen release surface.)
-# - constructible_struct_adds_field :: eggchaos-toxiproxy :: ProxyInput.toxics
-# - constructible_struct_adds_field :: eggchaos-toxiproxy :: Proxy.logger
-#   (v2.12 oracle-compatibility presentation: tolerated request field
-#   and emitted response field for strict differential parity;
-#   removing either risks the qualified 50/50 corpus.)
+# Rust public API compatibility gate using pinned baselines.
+
 set -eu
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -56,7 +22,6 @@ esac
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT INT TERM
 
-# 1. Activation comparison: zero drift permitted.
 for crate in $CRATES; do
   echo "--- $crate vs activation $ACTIVATION"
   if cargo semver-checks check-release -p "$crate" --all-features \
@@ -68,7 +33,6 @@ for crate in $CRATES; do
   fi
 done
 
-# 2. M057 census: failures must equal exactly the decided set.
 for crate in $CRATES; do
   echo "--- $crate vs M057 $M057"
   cargo semver-checks check-release -p "$crate" --all-features \

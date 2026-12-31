@@ -1,45 +1,11 @@
 #!/usr/bin/env python3
-"""M068 datagram budget analyzer: robust estimator and failure classes.
+"""Analyze a datagram benchmark report against the paired-round budget.
 
-The M048 Tier B gate runs a shortened datagram workload through
-scripts/benchmark_datagram.sh. Three-round, 100-datagram medians proved
-sensitive to a single slow hosted-runner round: the same job passed on
-main and on rerun while one run reported
-matched_empty_over_bare_throughput 0.5973 and
-matched_empty_over_bare_p95 1.8966 with the absolute values themselves
-low.
-
-This analyzer keeps the documented thresholds but changes three things:
-
-1. Paired estimator. The proxied/bare ratio is computed per round and the
-   median of those ratios is the decision value, instead of dividing one
-   case median by another. A round in which the whole runner is slow moves
-   numerator and denominator together and no longer moves the ratio.
-2. Measurement-quality gate. The budget is only decided from a complete
-   sample set: at least MIN_ROUNDS rounds and one sample per required case
-   per round. A missing case, a missing round, or a degenerate denominator
-   is reported as inconclusive (exit 3), never as a pass and never as a
-   budget violation.
-3. Explicit violations. Every failed comparison is reported with the
-   ratio name, its measured value, its threshold, and its comparison
-   direction. The thresholds are unchanged from
-   scripts/benchmark_datagram.sh.
-
-Exit codes: 0 pass or not evaluated, 1 budget violation, 3 inconclusive
-measurement (a failure: the gate must stay closed).
-
-Case selection: `EGGCHAOS_DATAGRAM_BENCH_CASES` (the comma-separated
-harness selector) may pick any subset, and a subset that is not the whole
-required set is `inconclusive` -- the budget has no meaning without all six
-cases, so a narrowed run must never be read as a pass.
-`EGGCHAOS_DATAGRAM_BENCH_CASE` (the singular harness selector) or
-`--allow-partial` is the deliberate exploratory escape hatch that reports
-`not_evaluated` (exit 0) instead.
-
-Stdlib only. Usage:
-
-  python3 scripts/datagram_budget.py REPORT.json
-  python3 scripts/datagram_budget.py --fixture
+Ratios are medians of per-round proxied/bare ratios; thresholds are
+unchanged. Exit 0: pass or explicit partial `not_evaluated` (via
+EGGCHAOS_DATAGRAM_BENCH_CASE or --allow-partial); exit 1: budget violation;
+exit 3: inconclusive incomplete sample set. Stdlib only.
+Usage: python3 scripts/datagram_budget.py REPORT.json | --fixture
 """
 
 import json
