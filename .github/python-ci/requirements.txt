@@ -9,6 +9,6 @@
 # maturin stays exact (native-wheel builds must be reproducible); bumps
 # flow through Dependabot and must stay green on the python-native job.
 build==1.6.1
-maturin==1.16.0
+maturin==1.17.1
 pytest==9.2.0
 pyyaml==6.0.5
