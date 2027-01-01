@@ -75,7 +75,10 @@ Policies attach to physical connections. One pooled HTTP/2 connection can
 carry several requests, so those requests share its policy and evidence. The
 adapter never parses HTTP or bodies and does not intercept TLS.
 
-The default crate feature keeps Eggfetch on its native HTTP/1.1 profile. Enable
+The workspace and standalone benchmarks use Eggfetch Core 0.5.0 with
+upstream default features disabled. The default crate feature keeps Eggfetch
+on its native HTTP/1.1 profile with Rustls and native certificate roots;
+this dependency update does not enable HTTP/3 or post-quantum TLS. Enable
 `eggchaos-eggfetch/http2` for the qualification profile; this adds Eggfetch's
 HTTP/2 transport without changing the adapter boundary. In both profiles,
 Eggfetch performs TLS/SNI and certificate validation above the returned
